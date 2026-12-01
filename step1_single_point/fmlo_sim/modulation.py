@@ -18,6 +18,8 @@ def make_shift_pattern(pattern, n_time, half_width_ch, zigzag_step_ch=1, rng=Non
       'zigzag' : 0 から始めて 1サンプルあたり zigzag_step_ch ずつ動き、
                  ±half_width_ch で折り返す三角波
       'random' : [-half_width_ch, +half_width_ch] の一様な整数乱数
+      'stepped': 全幅 2 × half_width_ch を zigzag_step_ch 刻みの段(config.stepped_levels)に分け、
+                 最低段から 1 サンプルごとに 1 段ずつ上がり、最高段で折り返す(端の段は 1 サンプルだけ)
     cycle_jitter (zigzag のみ):
       zigzag の 1 周期ごとに [-floor(step/2), +floor(step/2)] の一様な整数オフセットを
       足す。変調が厳密に周期的だと、その周期の時間変動を PCA が相関成分として拾いやすい
@@ -35,6 +37,13 @@ def make_shift_pattern(pattern, n_time, half_width_ch, zigzag_step_ch=1, rng=Non
         if cycle_jitter:
             shifts = shifts + cycle_jitter_offsets(n_time, a, int(zigzag_step_ch), rng)
         return shifts
+    if pattern == "stepped":
+        from .config import stepped_levels
+
+        lo, n = stepped_levels(a, zigzag_step_ch)
+        k = np.arange(n_time) % (2 * n)
+        k = np.where(k <= n, k, 2 * n - k)           # 0, 1, …, n, n−1, …, 1, 0, …
+        return lo + k * int(zigzag_step_ch)
     if pattern == "random":
         if rng is None:
             raise ValueError("random パターンには rng が必要です")

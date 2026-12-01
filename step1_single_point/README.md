@@ -55,7 +55,7 @@ python run_step1.py --set source.line_fwhm_kms=100 --half-width-ch 300
 
 `NoiseComponents` に `(n_time, n_channels)` の配列を名前付きで `add()` します。
 
-- 大気の時間変動を外部の時系列(将来は Gato)に替える場合は、`noise.atmosphere_noise()` の `timeseries_k` にその時系列を渡します。
+- 大気の時間変動を外部の時系列(将来は Gateau)に替える場合は、`noise.atmosphere_noise()` の `timeseries_k` にその時系列を渡します。
 - チャンネル(IF)側に固定された成分(装置由来の雑音)は今回実装していません。追加する場合は、窓で切り出さずに `(n_time, n_channels)` の配列をそのまま `add("instrument", tod)` します。
 
 ## PCA の平均の扱い
@@ -506,7 +506,7 @@ pytest tests/test_step2.py
 ### マイルストーン1:雑音モデルと PSD 評価
 
 - **`random_walk`**:正規乱数の累積和。平均 0・標準偏差 `rms_k` に規格化(PSD はおおむね f^-2)。
-- **`external`**(GATO など外部シミュレータの出力):`.npy` または `.npz`(配列名 `atmosphere`)。形は次の2通りだけ受け付け、
+- **`external`**(Gateau など外部シミュレータの出力):`.npy` または `.npz`(配列名 `atmosphere`)。形は次の2通りだけ受け付け、
   それ以外はエラーにする(補間・切り詰めはしない)。
   - `(n_time,)`:全チャンネル共通の時間変動 a(t)。`(offset_k + a(t)) × s(ν)` に使う
   - `(n_time, n_wide)`:空の周波数ごとの大気の明るさ [K]。天体と同じ観測窓で切り出す(`offset_k` と `slope_frac` は使わない)。
@@ -681,6 +681,42 @@ python run_step2_otf_vs_fmlo.py --set otf.baseline_order=-1 --outdir outputs/ste
   OFF の頻度・積分時間(`otf.off_interval_rows`、`otf.off_integration_s`)は仮の値(要確認)。
 
 ---
+
+## 一連のシミュレーター(正解キューブ → FMLO 観測 → 雑音 → 3D キューブの再構成)
+
+```bash
+python run_simulator.py                                   # outputs/simulator/(2 パスで約 7 分)
+python run_simulator.py --set source.peak_k=1.0 --outdir outputs/simulator_peak1
+python run_simulator.py --set noise.atmosphere.model=external --set noise.atmosphere.external_path=data/gateau_atm.npz
+```
+
+設定は `config/simulator.yaml`。150 GHz・ガウシアン(σ 50″、FWHM 50 km/s、ピーク 3 K、ビーム 12″)を、
+400″ 四方の basket weave(x-scan + y-scan)で観測する。
+
+- **FMLO**:谷口論文の Orion KL の値(全幅 120 MHz・40 MHz/サンプル。リポジトリのメモによる。本文は未確認)。
+  新しい変調パターン `stepped` で、−61 / −20 / +21 / +62 ch の 4 段を 1 サンプルずつ往復する
+  (0.977 MHz/ch。40 MHz = 40.96 ch → 41 ch に丸め)。分光器は 4096 ch を 2 ch ビニングした後の 2048 ch × 0.977 MHz(§4.3)
+- **雑音**:熱雑音(T_sys 200 K、1 サンプル 0.64 K)+ 大気(f^−1.5、1 K rms、オフセット 50 K、傾き 0.1)+ 装置の 1/f(0.1 K)。
+  大気は Gateau の出力(`.npy` / `.npz`)に `model: external` で差し替えられる
+- **再構成**:反復 PCA(K = 3:大気 2 + 装置 1、3σ、周波数方向に 13 ch 平滑化して判定)→ グリッディング → 重み付き平均の basket weave
+
+| 出力 | 内容 |
+|---|---|
+| `sim01_truth_cube.png` | 正解キューブ:積分強度・中心スペクトル・位置速度図・チャンネルマップ |
+| `sim02_fmlo_observation.png` | シフトの並び、指向位置、変調後の天体信号(分光器チャンネル)と復調後(空の周波数) |
+| `sim03_noise.png` | 雑音成分ごとの時間 × チャンネル図と、チャンネル平均の時間変化 |
+| `sim04_psd_<パス>.png` | 雑音成分・観測データ・除去後の PSD と熱雑音のレベル |
+| `sim05_iterative_pca.png` | 反復 PCA の収束、観測 X・相関成分 C・輝線モデル A・除去後 X − C |
+| `sim06_cube_comparison.png` / `sim06b_cube_vs_reference.png` | 正解(または基準)・再構成・残差の積分強度とチャンネルマップ |
+| `sim07_spectra.png` | 中心・1σ・2σ の位置のスペクトル |
+| `sim_channel_viewer.html` | チャンネルをスライダーで動かせるマップ(正解・再構成・残差) |
+| `sim_cube3d.html` | 3D の等値面(正解と再構成。マウスで回転) |
+| `metrics_simulator.json` / `cubes_simulator.npz` | 評価値・設定・来歴 / 正解・基準・再構成のキューブ |
+
+結果(seed 20261005):反復 PCA は x・y とも 9 回で収束。basket weave のキューブは
+基準との RMSE 0.094 K(輝線なし領域も 0.094 K)、ボクセルのピーク比 0.993、積分強度のピーク比 0.996、
+フラックス回復率 0.937、ピーク位置の誤差 0″。チャンネル平均の低周波 PSD は熱雑音の 2×10⁵ 倍から 0.14 倍に下がる
+(1 より小さいのは PCA が熱雑音の共通成分も一緒に除くため)。
 
 ## 段階①の成果・相談事項・Issue #5 更新案 (段階②への引き継ぎ)
 

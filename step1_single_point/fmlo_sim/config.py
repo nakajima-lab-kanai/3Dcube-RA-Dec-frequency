@@ -21,11 +21,13 @@ BAND_MIN_GHZ = 125.0
 BAND_MAX_GHZ = 163.0
 
 MEAN_MODES = ("none", "channel_mean")
-PATTERNS = ("zigzag", "random")
+# stepped: 全幅 2 × half_width_ch を zigzag_step_ch 刻みの段に分け、最低段 → 最高段 → 最低段と往復する
+# (Taniguchi et al. 2020 の Orion KL: 全幅 120 MHz・40 MHz/サンプル → 4 段)
+PATTERNS = ("zigzag", "random", "stepped")
 
 
 # laminar: 穏やかなドリフト / colored(= turbulent): f^-alpha の有色雑音 /
-# random_walk: 正規乱数の累積和 / external: 外部シミュレータ(GATO など)の配列を読み込む
+# random_walk: 正規乱数の累積和 / external: 外部シミュレータ(Gateau など)の配列を読み込む
 ATMOSPHERE_MODELS = ("laminar", "colored", "turbulent", "random_walk", "external")
 REMOVAL_METHODS = ("simple_pca", "iterative_pca")
 SCAN_MODES = ("single_point", "x_scan", "y_scan", "basket_weave")
@@ -82,7 +84,20 @@ class ModulationConfig:
     @property
     def max_abs_shift_ch(self) -> int:
         """シフト量の絶対値の上限 [ch](周波数グリッドの幅を決める)"""
+        if self.pattern == "stepped":
+            lo, n = stepped_levels(self.half_width_ch, self.zigzag_step_ch)
+            return max(-lo, lo + n * int(self.zigzag_step_ch))
         return int(self.half_width_ch) + self.jitter_max_ch
+
+
+def stepped_levels(half_width_ch: int, step_ch: int):
+    """stepped パターンの最低段 lo [ch] と段の数 - 1(n)。段は lo + k × step(k = 0..n)
+
+    n = round(2 × half_width / step)、lo = −floor(n × step / 2)(段の全体をほぼ 0 中心に置く)
+    """
+    step = int(step_ch)
+    n = max(1, int(round(2 * int(half_width_ch) / step)))
+    return -((n * step) // 2), n
 
 
 @dataclass

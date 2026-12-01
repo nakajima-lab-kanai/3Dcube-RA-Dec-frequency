@@ -5,7 +5,7 @@
 
 - 空の周波数に固定された成分(大気):広い周波数グリッド上で形を定義し、
   天体信号と同じ窓で切り出す。atmosphere_noise() の timeseries_k に外部の時系列
-  (将来は Gato による大気の時系列)を渡せば、時間変動だけ差し替えられる。
+  (将来は Gateau による大気の時系列)を渡せば、時間変動だけ差し替えられる。
 - チャンネル(IF)に固定された成分(将来の装置由来の雑音):窓をずらしても
   動かないので、(n_time, n_channels) の配列をそのまま add() する。
 """
@@ -82,7 +82,7 @@ def random_walk_timeseries(n_time, rms, rng):
 
 
 def load_external_atmosphere(path, n_time, n_wide, freq_wide_ghz=None, key=None):
-    """外部シミュレータ(GATO など)が出力した大気の配列を読み込む
+    """外部シミュレータ(Gateau など)が出力した大気の配列を読み込む
 
     対応する形:
       (n_time,)         : 全チャンネル共通の時間変動 a(t) [K]。(offset_k + a(t)) × s(ν) に使う

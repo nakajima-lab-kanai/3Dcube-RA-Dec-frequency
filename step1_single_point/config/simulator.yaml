@@ -1,0 +1,91 @@
+# 一連のシミュレーター(run_simulator.py)の設定
+#   ガウシアンの正解キューブ → 1 ビーム OTF + FMLO 観測 → 雑音の添加 → 反復 PCA → 3D キューブの再構成
+# 「要確認」は根拠を確認できていない仮の値。
+# [論文] は Taniguchi et al. (2020) の Orion KL 観測の値(リポジトリのメモによる。本文は未確認)。
+
+seed: 20261005
+
+source:
+  sigma_arcsec: 50.0        # 天体の空間サイズ(σ)[arcsec]
+  line_fwhm_kms: 50.0       # 速度幅(FWHM)。150 GHz で 25.0 MHz = 25.6 ch
+  center_freq_ghz: 150.0
+  peak_k: 3.0               # ピーク強度 [K](ビーム畳み込み前)
+  center_ra_arcsec: 0.0
+  center_dec_arcsec: 0.0
+
+cube:
+  half_extent_arcsec: 240.0 # 正解キューブの空間範囲 ±240"(スキャン範囲 ±200" より広く)
+  pixel_arcsec: 4.0         # ビーム FWHM 12" を 3 画素で表す
+  margin_ch: 20
+
+pointing:                   # スキャンでは使わない(scan.center_* を使う)
+  ra_arcsec: null
+  dec_arcsec: null
+
+spectrometer:
+  # SAM45 の 4096 ch × 0.488 MHz(2000 MHz)を 2 ch ビニングした後の幅 [論文 §4.3]。
+  # 熱雑音はビニング後のチャンネル幅で直接作る(4096 ch で作って平均するのと同じ統計)
+  n_channels: 2048
+  channel_width_mhz: 0.9765625
+  center_freq_ghz: 150.0
+
+modulation:
+  # [論文] FM 全幅 120 MHz・1 サンプルあたり 40 MHz → −60 / −20 / +20 / +60 MHz の 4 段を往復。
+  # 整数チャンネルへの丸め:40 MHz = 40.96 ch → 41 ch、段は −61 / −20 / +21 / +62 ch(全幅 123 ch = 120.1 MHz)
+  # 端の段で 1 サンプルだけ止まる(端で 2 サンプル続くかどうかは 要確認)
+  pattern: stepped
+  dt_s: 0.1                 # [論文] 10 Hz
+  half_width_ch: 61         # 60 MHz / 0.977 MHz = 61.44 ch
+  zigzag_step_ch: 41
+  cycle_jitter: false
+
+observation:
+  duration_s: 60.0          # scan.mode = single_point のときだけ使う
+
+noise:
+  thermal:
+    enabled: true
+    tsys_k: 200.0           # 要確認。1 サンプル・1 ch の熱雑音 0.64 K
+  atmosphere:
+    enabled: true
+    model: colored          # f^-alpha の有色雑音。Gateau の出力は model: external で差し替える
+    alpha: 1.5              # 要確認
+    rms_k: 1.0              # 要確認
+    offset_k: 50.0          # 要確認
+    slope_frac: 0.1         # 要確認
+    external_path: null     # Gateau の .npy / .npz(配列 'atmosphere' または 'atmosphere_<パス名>')
+  instrument:
+    enabled: true           # 分光器チャンネルに固定された 1/f の利得変動
+    alpha: 1.0
+    rms_k: 0.1              # 要確認
+
+telescope:
+  beam_convolve: true
+  beam_fwhm_arcsec: 12.0    # 要確認(野辺山 45m・150 GHz で約 11")
+
+scan:
+  mode: basket_weave        # x-scan と y-scan を統合
+  map_size_arcsec: 400.0
+  scan_speed_arcsec_s: 20.0 # 1 サンプル 2"。要確認
+  row_spacing_arcsec: 10.0  # 要確認
+  center_ra_arcsec: 0.0
+  center_dec_arcsec: 0.0
+
+mapping:
+  grid_pixel_arcsec: 10.0
+  kernel: gaussian
+  kernel_fwhm_arcsec: 15.0
+  kernel_support_fwhm: 1.5
+  basket_weave_method: weighted_mean
+
+removal:
+  method: iterative_pca
+  n_components: 3           # 大気(平坦 × 時間変動 + 変調で動く傾き)2 + 装置の 1/f 1。論文は K ≈ 5
+  mean_mode: none
+  max_iter: 20
+  tol: 0.005
+  cutoff_sigma: 3.0
+  model_smooth_ch: 13       # 判定前の周波数方向の平滑化幅 [ch](輝線 FWHM 25.6 ch の約半分)
+
+evaluation:
+  line_free_n_fwhm: 2.0
