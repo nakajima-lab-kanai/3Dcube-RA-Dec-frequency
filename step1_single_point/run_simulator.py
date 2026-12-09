@@ -57,6 +57,7 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
     sigma_t = noise.radiometer_sigma_k(cfg.noise.thermal.tsys_k, cfg.spectrometer.channel_width_mhz * 1e6, dt) \
         if cfg.noise.thermal.enabled else 0.0
     gridded, refs, iter_info, psd, snaps, shifts_all = {}, {}, {}, {}, {}, []
+    noise_maps, observed_maps = {}, {}   # 3D 表示用:雑音だけ / 雑音を足した観測(PCA 前)を同じ方法でグリッディング
     grid = None
     for i, p in enumerate(passes):
         # 2-3. FMLO 観測 + 雑音
@@ -71,6 +72,9 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
         red = mapping.reduce_passes(p.name, [o.observed], [geom], map_grid, start0, n_wide, cfg.removal)
         gridded[p.name] = red.gridded
         refs[p.name] = mapping.grid_tod(o.signal_tod, o.shifts_ch, start0, n_wide, wmat, map_grid.shape)
+        observed_maps[p.name] = mapping.grid_tod(o.observed, o.shifts_ch, start0, n_wide, wmat, map_grid.shape)
+        noise_maps[p.name] = mapping.grid_tod(o.observed - o.signal_tod, o.shifts_ch, start0, n_wide, wmat,
+                                              map_grid.shape)
         it = red.iterative
         iter_info[p.name] = {"n_iter": it.n_iter, "converged": it.converged, "rel_change": it.rel_change,
                              "model_norm": it.model_norm, "tol": cfg.removal.tol}
@@ -100,11 +104,17 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
         if m.basket_weave_method == "weighted_mean":
             restored = mapping.combine_weighted_mean([gridded[n] for n in names]).data
             reference = mapping.combine_weighted_mean([refs[n] for n in names]).data
+            observed_cube = mapping.combine_weighted_mean([observed_maps[n] for n in names]).data
+            noise_cube = mapping.combine_weighted_mean([noise_maps[n] for n in names]).data
         else:
             restored = mapping.combine_fourier(gridded[names[0]].data, gridded[names[1]].data)
             reference = mapping.combine_fourier(refs[names[0]].data, refs[names[1]].data)
+            observed_cube = mapping.combine_fourier(observed_maps[names[0]].data, observed_maps[names[1]].data)
+            noise_cube = mapping.combine_fourier(noise_maps[names[0]].data, noise_maps[names[1]].data)
     else:
         restored, reference = gridded[names[0]].data, refs[names[0]].data
+        observed_cube, noise_cube = observed_maps[names[0]].data, noise_maps[names[0]].data
+    del observed_maps, noise_maps
 
     # 評価
     start0, n_wide, n_ch = grid.start0, grid.n_wide, grid.n_channels
@@ -136,16 +146,17 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
     np.savez_compressed(outdir / "cubes_simulator.npz", ra_arcsec=map_grid.ra_arcsec,
                         dec_arcsec=map_grid.dec_arcsec, freq_ghz=grid.freq_ghz,
                         truth_on_grid=truth.astype(np.float32), reference=reference.astype(np.float32),
-                        restored=restored.astype(np.float32))
+                        restored=restored.astype(np.float32), noise_only=noise_cube.astype(np.float32),
+                        observed_before_pca=observed_cube.astype(np.float32))
 
     if make_plots:
         make_figures(cfg, outdir, sky, passes, map_grid, grid, truth, reference, restored, freq_valid,
-                     in_line, snaps, iter_info, psd)
+                     in_line, snaps, iter_info, psd, noise_cube, observed_cube)
     return summary
 
 
 def make_figures(cfg, outdir, sky, passes, map_grid, grid, truth, reference, restored, freq_valid, in_line,
-                 snaps, iter_info, psd):
+                 snaps, iter_info, psd, noise_cube=None, observed_cube=None):
     src = cfg.source
     vel = freq_to_velocity(grid.freq_ghz, src.center_freq_ghz)
     dv = abs(vel[1] - vel[0])
@@ -193,9 +204,17 @@ def make_figures(cfg, outdir, sky, passes, map_grid, grid, truth, reference, res
               "Residual (reconstructed − truth)": restored - truth}
     viz_simulator.write_channel_viewer(outdir / "sim_channel_viewer.html", viewer, ra, dec, vel, sel,
                                        "FMLO simulator: channel maps (drag the slider / press Play)")
-    viz_simulator.write_cube_3d(outdir / "sim_cube3d.html", {"Ground truth (on map grid)": truth,
-                                                             "Reconstructed": restored},
-                                ra, dec, vel, sel[::2], title="FMLO simulator: 3D cube (isosurfaces at 10/30/60 % of the truth peak)")
+    # 3D:① 正解 ② 雑音だけ ③ 正解 + 雑音(PCA 前)④ 反復 PCA 後。②③ は大気のオフセット(約 50 K)があると
+    # 箱全体が等値面より上になるので、表示用に雑音キューブの中央値を ②③ の両方から同じだけ引く
+    cubes3d = {"1. Ground truth": truth}
+    if noise_cube is not None and observed_cube is not None:
+        off = float(np.nanmedian(noise_cube[:, :, sel]))
+        cubes3d[f"2. Noise only ({off:+.1f} K offset removed)"] = noise_cube - off
+        cubes3d[f"3. Truth + noise, before PCA ({off:+.1f} K offset removed)"] = observed_cube - off
+    cubes3d["4. After iterative PCA (reconstructed)"] = restored
+    viz_simulator.write_cube_3d(outdir / "sim_cube3d.html", cubes3d, ra, dec, vel, sel[::2],
+                                title="FMLO simulator: 3D cube (isosurfaces at 10/30/60 % of the truth peak, "
+                                      "same levels in every panel)", ncols=2)
 
 
 def main():

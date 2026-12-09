@@ -312,13 +312,17 @@ def write_channel_viewer(path, cubes: dict, ra, dec, vel_kms, channels, title):
     fig.write_html(path, include_plotlyjs=True, auto_play=False)
 
 
-def write_cube_3d(path, cubes: dict, ra, dec, vel_kms, channels, levels_frac=(0.1, 0.3, 0.6), title=""):
-    """等値面で描いた 3D キューブ(マウスで回転)。正解と再構成を横に並べる"""
+def write_cube_3d(path, cubes: dict, ra, dec, vel_kms, channels, levels_frac=(0.1, 0.3, 0.6), title="", ncols=None):
+    """等値面で描いた 3D キューブ(マウスで回転)。cubes の順にパネルを並べる(ncols 列で折り返す)。
+    等値面の高さは最初のキューブ(正解)のピークに対する割合で、全パネル共通"""
     import plotly.graph_objects as go
     from plotly.subplots import make_subplots
 
     names = list(cubes)
-    fig = make_subplots(rows=1, cols=len(names), specs=[[{"type": "scene"}] * len(names)], subplot_titles=names)
+    ncols = ncols or len(names)
+    nrows = -(-len(names) // ncols)
+    fig = make_subplots(rows=nrows, cols=ncols, specs=[[{"type": "scene"}] * ncols] * nrows, subplot_titles=names,
+                        vertical_spacing=0.06, horizontal_spacing=0.02)
     rr, dd, vv = np.meshgrid(ra, dec, vel_kms[channels], indexing="ij")
     peak = float(np.nanmax(cubes[names[0]][:, :, channels]))
     for i, n in enumerate(names):
@@ -327,9 +331,10 @@ def write_cube_3d(path, cubes: dict, ra, dec, vel_kms, channels, levels_frac=(0.
             x=rr.ravel(), y=dd.ravel(), z=vv.ravel(), value=v.ravel(),
             isomin=levels_frac[0] * peak, isomax=levels_frac[-1] * peak, surface_count=len(levels_frac),
             opacity=0.35, colorscale="Viridis", caps=dict(x_show=False, y_show=False, z_show=False),
-            showscale=i == len(names) - 1, colorbar=dict(title="K")), row=1, col=i + 1)
+            cmin=levels_frac[0] * peak, cmax=levels_frac[-1] * peak,
+            showscale=i == len(names) - 1, colorbar=dict(title="K")), row=i // ncols + 1, col=i % ncols + 1)
     scene = dict(xaxis=dict(title="RA (arcsec)", autorange="reversed"), yaxis=dict(title="Dec (arcsec)"),
                  zaxis=dict(title="Velocity (km/s)"), aspectmode="cube")
-    fig.update_layout(title=title, height=650, width=650 * len(names),
+    fig.update_layout(title=title, height=650 * nrows, width=650 * ncols,
                       **{f"scene{'' if i == 0 else i + 1}": scene for i in range(len(names))})
     fig.write_html(path, include_plotlyjs=True)

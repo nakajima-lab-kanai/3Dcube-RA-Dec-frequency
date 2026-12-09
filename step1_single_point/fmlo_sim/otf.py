@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import dataclasses
+
 import numpy as np
 
 from . import cube as cube_mod
@@ -144,7 +146,11 @@ def observe_pass(sky: observation.SkyCube, cfg: Config, scan_pass: ScanPass, pas
     signal_on = modulation.modulate(wide, np.zeros(scan_pass.n_time, dtype=int), grid.start0, n_ch)
     del wide
 
-    comps = noise.make_noise_components(cfg.noise, cfg.spectrometer, grid, np.zeros(tl.n_total, dtype=int),
+    noise_cfg = cfg.noise
+    if cfg.otf.tsys_k is not None:   # 論文では OTF と FMLO を別の時間帯に観測したので T_sys が違う
+        noise_cfg = dataclasses.replace(noise_cfg, thermal=dataclasses.replace(noise_cfg.thermal,
+                                                                              tsys_k=cfg.otf.tsys_k))
+    comps = noise.make_noise_components(noise_cfg, cfg.spectrometer, grid, np.zeros(tl.n_total, dtype=int),
                                         dt, rngs, external_key=f"atmosphere_otf_{scan_pass.name}")
     raw = comps.total()
     on_pos = np.flatnonzero(tl.on_index >= 0)

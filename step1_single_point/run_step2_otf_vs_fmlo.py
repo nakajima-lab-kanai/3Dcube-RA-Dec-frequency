@@ -43,6 +43,11 @@ def combine(method, a: mapping.GriddedCube, b: mapping.GriddedCube):
     return mapping.combine_fourier(a.data, b.data)
 
 
+def _fmt(x, spec=".3f"):
+    """None(天体のない画素がない小さいマップなど)は "-" と表示する"""
+    return "-" if x is None else format(x, spec)
+
+
 def map_stats(mom, mom_ref, spatial):
     """積分強度マップの評価(基準 = 雑音なしの天体信号を同じ手順で処理したもの)"""
     ok = spatial & np.isfinite(mom)
@@ -195,7 +200,7 @@ def main():
         v = r["vrange_kms"]
         print(f"{r['method']:<6}{r['scan']:<14}{f'{v[0]:.0f}〜{v[1]:+.0f}':>18}"
               f"{r['mom0_peak_kkms'] / r['mom0_peak_reference_kkms']:>10.3f}{r['flux_ratio']:>12.3f}"
-              f"{r['mom0_residual_rms_kkms']:>10.3f}{r['mom0_offsource_rms_kkms']:>11.3f}{r['total_time_s']:>14.0f}")
+              f"{r['mom0_residual_rms_kkms']:>10.3f}{_fmt(r['mom0_offsource_rms_kkms']):>11}{r['total_time_s']:>14.0f}")
     print(f"出力先: {args.outdir}")
 
 

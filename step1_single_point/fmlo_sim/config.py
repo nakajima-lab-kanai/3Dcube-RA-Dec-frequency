@@ -193,6 +193,7 @@ class OtfConfig:
     off_integration_s: float = 5.0     # 1 回の OFF 点の積分時間 [s] 要確認
     off_interpolation: str = "linear"  # linear(前後の OFF を時間で線形補間)/ nearest
     baseline_order: int = 1            # 輝線のないチャンネルで引く多項式ベースラインの次数(-1 なら引かない)
+    tsys_k: Optional[float] = None     # OTF 観測だけの T_sys [K]。None なら noise.thermal.tsys_k と同じ
 
 
 @dataclass
@@ -365,6 +366,8 @@ def validate(cfg: Config) -> None:
         raise ValueError("otf.off_interval_rows >= 1、off_integration_s > 0、baseline_order >= -1 が必要です")
     if not (cfg.comparison.single_half_width_fwhm > 0 and cfg.comparison.basket_half_width_fwhm > 0):
         raise ValueError("comparison の積分範囲は正の値です")
+    if o.tsys_k is not None and o.tsys_k <= 0:
+        raise ValueError("otf.tsys_k は正の値か null です")
     if o.off_interpolation not in OFF_INTERPOLATIONS:
         raise ValueError(f"otf.off_interpolation は {OFF_INTERPOLATIONS} のいずれかです")
     validate_observing(cfg.spectrometer, cfg.modulation, cfg.noise, cfg.n_time)

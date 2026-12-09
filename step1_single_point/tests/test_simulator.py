@@ -35,7 +35,10 @@ def test_simulator_runs_end_to_end(tmp_path):
 
     cfg = load_config(CONFIG, {
         "scan.map_size_arcsec": 60.0, "cube.half_extent_arcsec": 90.0, "source.sigma_arcsec": 20.0,
-        "spectrometer.n_channels": 512, "mapping.grid_pixel_arcsec": 10.0})
+        "spectrometer.n_channels": 512, "mapping.grid_pixel_arcsec": 10.0,
+        # 処理の流れを確かめるテストなので、小さいマップで輝線が残る除去設定に固定する
+        # (論文の K = 5・θ = 5 はこの小さいマップでは輝線ごと除去される)
+        "removal.n_components": 3, "removal.cutoff_sigma": 3.0, "removal.tol": 0.005})
     s = run_simulator.run(cfg, tmp_path, make_plots=True)
     m = s["metrics_basket_weave"]
     assert 0.7 < m["flux_recovery_vs_reference"] < 1.3
@@ -44,4 +47,10 @@ def test_simulator_runs_end_to_end(tmp_path):
                  "sim_channel_viewer.html", "sim_cube3d.html", "cubes_simulator.npz"]:
         assert (tmp_path / name).stat().st_size > 0
     json.loads((tmp_path / "metrics_simulator.json").read_text(encoding="utf-8"))
+    import numpy as np
+    with np.load(tmp_path / "cubes_simulator.npz") as z:
+        assert {"noise_only", "observed_before_pca"} <= set(z.files)
+        # 観測(PCA 前)= 雑音 + 信号。信号は正解と同じグリッディングなので、差は正解とほぼ一致する
+        sig = z["observed_before_pca"] - z["noise_only"]
+        assert np.nanmax(np.abs(sig - z["reference"])) < 1e-3
     assert s["frequency_grid"]["shift_levels_ch"] == [-61, -20, 21, 62]

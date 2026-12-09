@@ -4,3 +4,6 @@ __pycache__/
 step1_single_point/outputs/
 
 tempCodeRunnerFile.py
+
+# Kaggle 用に生成する zip(make_kaggle_zip.py で再生成)
+step1_single_point/kaggle/fmlo_sim_code.zip

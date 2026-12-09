@@ -98,7 +98,8 @@ def test_invalid_otf_settings_raise():
         small_cfg(**{"otf.off_interval_rows": 0})
 
 
-@pytest.mark.parametrize("name", ["default.yaml", "step2_scan.yaml", "step2_sweep.yaml", "simulator.yaml"])
+@pytest.mark.parametrize("name", ["default.yaml", "step2_scan.yaml", "step2_sweep.yaml", "simulator.yaml",
+                                  "step2_otf_vs_fmlo_paper.yaml"])
 def test_shipped_configs_load(name):
     """同梱の設定ファイルがすべて読み込める(未知のキーがない)"""
     from pathlib import Path
