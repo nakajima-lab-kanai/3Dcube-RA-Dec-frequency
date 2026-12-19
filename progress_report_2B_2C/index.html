@@ -1,0 +1,264 @@
+<title>FMLO 2-B・2-C 進捗</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: single reading column (~46rem) with figures allowed to run wider; report sections separated by quiet rules */
+:root {
+  --bg: #f7f8fa;
+  --surface: #ffffff;
+  --fg: #1b2230;
+  --muted: #5b6475;
+  --line: #dde1e8;
+  --accent: #2b4c8c;
+  --accent-soft: #e6ecf7;
+  --warn: #9a5b00;
+  --warn-soft: #fbf0dc;
+  --ok: #2f6b3f;
+  --ok-soft: #e3f1e6;
+  --font-body: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161d; --surface: #1a2029; --fg: #e4e8ef; --muted: #9aa3b2; --line: #2c3440;
+    --accent: #8fb0ec; --accent-soft: #1f2b40; --warn: #e5b464; --warn-soft: #33281a;
+    --ok: #8ccf9c; --ok-soft: #1b2e22; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161d; --surface: #1a2029; --fg: #e4e8ef; --muted: #9aa3b2; --line: #2c3440;
+  --accent: #8fb0ec; --accent-soft: #1f2b40; --warn: #e5b464; --warn-soft: #33281a;
+  --ok: #8ccf9c; --ok-soft: #1b2e22; color-scheme: dark;
+}
+body { background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15.5px; line-height: 1.8; }
+.wrap { max-width: 50rem; margin: 0 auto; padding-block: 2.5rem 4rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+header { display: grid; gap: .4rem; padding-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+.eyebrow { font-family: var(--font-mono); font-size: .78rem; letter-spacing: .06em; color: var(--muted); }
+h1 { font-size: 1.9rem; line-height: 1.35; margin: 0; text-wrap: balance; font-weight: 700; }
+h2 { font-size: 1.35rem; margin: 0; text-wrap: balance; display: flex; gap: .7rem; align-items: baseline; }
+h2 .tag { font-family: var(--font-mono); font-size: .85rem; color: var(--accent); background: var(--accent-soft); padding: .1rem .5rem; border-radius: 4px; font-weight: 500; }
+h3 { font-size: 1.05rem; margin: 0; color: var(--fg); }
+p { margin: 0; }
+section { display: grid; gap: 1.1rem; padding-block: 2.2rem; border-bottom: 1px solid var(--line); }
+section:last-of-type { border-bottom: 0; }
+.block { display: grid; gap: .6rem; }
+ul, ol { margin: 0; padding-left: 1.3rem; display: grid; gap: .25rem; }
+.status { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .8rem; }
+.status > div { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: .9rem 1rem; display: grid; gap: .35rem; min-width: 0; }
+.pill { justify-self: start; font-size: .75rem; font-weight: 500; padding: .05rem .55rem; border-radius: 999px; }
+.pill.ok { color: var(--ok); background: var(--ok-soft); }
+.pill.plan { color: var(--accent); background: var(--accent-soft); }
+.status strong { font-size: 1rem; }
+.status p { font-size: .9rem; color: var(--muted); }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td { text-align: left; padding: .45rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: .82rem; }
+td.num, th.num { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+tr.hl td { background: var(--warn-soft); }
+figure { margin: 0; display: grid; gap: .4rem; }
+figure img { width: 100%; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+figcaption { font-size: .85rem; color: var(--muted); }
+.note { background: var(--warn-soft); color: var(--fg); border-left: 3px solid var(--warn); padding: .7rem .9rem; border-radius: 0 4px 4px 0; font-size: .92rem; }
+.formula { font-family: var(--font-mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: .7rem 1rem; overflow-x: auto; }
+code { font-family: var(--font-mono); font-size: .88em; background: var(--accent-soft); padding: .05rem .3rem; border-radius: 3px; overflow-wrap: anywhere; }
+.muted { color: var(--muted); font-size: .9rem; }
+.asks { counter-reset: ask; list-style: none; padding: 0; gap: .8rem; }
+.asks > li { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: .8rem 1rem; display: grid; gap: .3rem; }
+.asks > li strong::before { counter-increment: ask; content: counter(ask) ". "; color: var(--accent); font-family: var(--font-mono); }
+@media (max-width: 480px) { h1 { font-size: 1.5rem; } body { font-size: 15px; } }
+</style>
+
+<div class="wrap">
+<header>
+  <div class="eyebrow">FMLO 3D キューブ・シミュレーション ／ 進捗報告 2026-12</div>
+  <h1>段階 2-B(1 ビーム走査)の結果と、段階 2-C(マルチビーム)の設計</h1>
+  <p class="muted">Taniguchi et al. (2020, arXiv:1911.02574) の FMLO 法を 3 次元キューブ(RA × Dec × 周波数)で模擬するシミュレーターの進捗です。</p>
+</header>
+
+<section>
+  <h2>まとめ</h2>
+  <div class="status">
+    <div>
+      <span class="pill ok">実装済み・論文の値で実行済み</span>
+      <strong>2-B 1 ビームでの空間スキャン</strong>
+      <p>走査しながら FMLO をかけ、3D キューブを再構成できた。ピーク 98 %、位置の誤差 0″。総フラックスは 87 % で、約 13 % の目減りが残る。</p>
+    </div>
+    <div>
+      <span class="pill plan">設計段階</span>
+      <strong>2-C マルチビーム化</strong>
+      <p>ここから先は再現ではなく自分の研究。回転するビーム配列で複数のスキャンパターンを比べ、均一・高効率・高精度なものを探す。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2><span class="tag">2-B</span>1 ビームでの空間スキャン(OTF 走査 + FMLO)</h2>
+
+  <div class="block">
+    <h3>何を作ったか</h3>
+    <p>3D キューブの上を望遠鏡が動きながら、各時刻に周波数をずらして観測する一連のシミュレーターです(<code>run_simulator.py</code>)。</p>
+    <ol>
+      <li>正解キューブを作る(ガウシアン天体、ビームで畳み込み)</li>
+      <li>走査軌跡を作る(x 方向の往復と y 方向の往復 = basket weave)</li>
+      <li>各時刻の位置でスペクトルを取り出し、周波数シフト(−61 / −20 / +21 / +62 ch)に応じて分光器の窓を切り出す</li>
+      <li>雑音を足す(熱雑音 + 大気 + 装置の 1/f)</li>
+      <li>反復 PCA で雑音を除く。輝線モデルは「地図にしてから判定し、時系列に戻す」</li>
+      <li>周波数を元に戻し(復調)、地図のグリッドに積み上げ、x と y を合成する</li>
+      <li>正解と比べて評価する</li>
+    </ol>
+  </div>
+
+  <div class="block">
+    <h3>設定(論文の値)</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>項目</th><th>値</th><th>根拠</th></tr></thead>
+      <tbody>
+        <tr><td>マップ</td><td>600″ 四方</td><td>Table 2</td></tr>
+        <tr><td>走査速度 / 行間隔</td><td>50″/s / 6″</td><td>Table 2</td></tr>
+        <tr><td>周波数変調</td><td>全幅 120 MHz、40 MHz 刻みの 4 段</td><td>§4.3</td></tr>
+        <tr><td>T<sub>sys</sub></td><td>230 K</td><td>Table 2</td></tr>
+        <tr><td>ビーム</td><td>11″(98 GHz で 17″ を 150 GHz に換算)</td><td>Table 2</td></tr>
+        <tr><td>反復 PCA</td><td>成分数 K = 5、判定 5σ、収束判定 5 %</td><td>§4.6.1</td></tr>
+        <tr><td>天体</td><td>ガウシアン(σ 50″、FWHM 50 km/s、ピーク 3 K)</td><td>Orion KL の代わり</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">観測周波数は 150 GHz。データのチャンク分割、FM に依存する利得補正、走査の折り返しの加減速は未実装です。データ量が大きい(1 パス 12,221 サンプル × 2048 ch)ため、Kaggle(メモリ約 30 GB)で実行しました。</p>
+  </div>
+
+  <div class="block">
+    <h3>結果</h3>
+    <figure>
+      <img src="figs/2B_sim06_cube_comparison.png" alt="上段が正解、中段が再構成、下段が残差の積分強度とチャンネルマップ">
+      <figcaption>上:正解、中:再構成、下:残差。左端が積分強度、右は速度ごとのチャンネルマップ。残差は空間的に一様な雑音だけ。</figcaption>
+    </figure>
+    <figure>
+      <img src="figs/2B_sim07_spectra.png" alt="中心、1σ、2σ の位置での正解と再構成のスペクトル">
+      <figcaption>天体の中心、1σ(50″)、2σ(100″)の位置のスペクトル。黒が正解、青が再構成。</figcaption>
+    </figure>
+    <div class="table-scroll"><table>
+      <thead><tr><th>指標(basket weave)</th><th class="num">K = 5(論文値)</th><th class="num">K = 3</th></tr></thead>
+      <tbody>
+        <tr><td>反復回数(x / y)</td><td class="num">17 / 16</td><td class="num">5 / 5</td></tr>
+        <tr><td>キューブの残差 RMS</td><td class="num">0.129 K</td><td class="num">0.129 K</td></tr>
+        <tr><td>ボクセルのピーク比</td><td class="num">0.983</td><td class="num">0.982</td></tr>
+        <tr><td>積分強度のピーク比</td><td class="num">0.985</td><td class="num">0.984</td></tr>
+        <tr><td>ピーク位置の誤差</td><td class="num">0″</td><td class="num">0″</td></tr>
+        <tr class="hl"><td>総フラックスの回収率</td><td class="num">0.867</td><td class="num">0.873</td></tr>
+      </tbody>
+    </table></div>
+    <p>雑音除去の効果:低周波(0.1 Hz 未満)のパワーと熱雑音のパワーの比は、チャンネルごとに見て除去前 89 → 除去後 1.00 になり、大気は熱雑音レベルまで取れています。</p>
+  </div>
+
+  <div class="block">
+    <h3>課題:総フラックスの目減り(約 13 %)</h3>
+    <ul>
+      <li>天体の中心付近(半径 150″ 以内)では約 96 % 回収できている。足りない分は、地図の外側全体に薄く広がった負のへこみ(約 −0.004 K、±120 km/s)になっている。</li>
+      <li>成分数を K = 5 から 3 にしても変わらないので、K は原因ではない。</li>
+      <li>仮説:5σ の判定で天体の裾(弱い部分)が輝線モデルに入らず、その時間平均が PCA に吸われ、地図全体に薄く負に広がっている。</li>
+      <li>確認方法:判定を 3σ にして実行する(Kaggle で準備済み)。</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <h3>参考:従来 OTF との比較(論文 Fig. 14 の形式)</h3>
+    <figure>
+      <img src="figs/2B_fig31_otf_vs_fmlo_old_setting.png" alt="OTF と FMLO の積分強度マップ。x 走査、y 走査、basket weave の 3 段">
+      <figcaption>左:従来 OTF、右:FMLO。上から x 走査、y 走査、basket weave。</figcaption>
+    </figure>
+    <p class="note">この図は論文の値に書き換える前の設定です(400″、20″/s、行間隔 10″、K = 2)。論文値(600″、OFF 点は 3 行ごとに 12 s、OTF の T<sub>sys</sub> 210 K)での作り直しは、Kaggle で実行するだけの状態です。</p>
+    <p>旧設定での basket weave の比較:FMLO は OFF 点がいらないので観測時間が 0.8 倍(1648 s 対 2068 s)で、天体外の雑音は約 2 割小さい(1.00 対 1.21 K km/s)。フラックス比は OTF 0.98、FMLO 0.95 で、FMLO の方が上の目減りの分だけ低い。</p>
+  </div>
+</section>
+
+<section>
+  <h2><span class="tag">2-C</span>マルチビーム化とスキャンパターンの設計</h2>
+
+  <div class="block">
+    <h3>位置づけ(12 月の打ち合わせで決まったこと)</h3>
+    <ul>
+      <li>2-C 以降は論文の再現ではなく、自分の研究とする。</li>
+      <li>受信機(ビームの配列)は回りながら観測する。</li>
+      <li>各ビームが均一な時間で観測できるようにする。</li>
+      <li>いくつかのスキャンパターンを試し、高効率かつ高精度なものを目指す。</li>
+    </ul>
+    <p><strong>研究の問い:</strong>回転するマルチビーム受信機で FMLO 観測するとき、どのスキャンパターンが、同じ観測時間で最も均一・正確な 3D キューブを作れるか。</p>
+  </div>
+
+  <div class="block">
+    <h3>観測のモデル化</h3>
+    <p>ビーム b が時刻 t に見る空の位置を、配列中心の軌跡と、回転したビームの相対座標の和で表します。</p>
+    <div class="formula">p<sub>b</sub>(t) = c(t) + R(θ(t)) · o<sub>b</sub></div>
+    <ul>
+      <li>c(t):配列中心の軌跡(スキャンパターン)。o<sub>b</sub>:配列中心からのビームの相対座標。θ(t):配列の回転角</li>
+      <li>回転は「固定」「一定の速さで回す」「パスごとに角度を変える」を切り替えられるようにする</li>
+      <li>周波数シフトは全ビーム共通(LO が共通と仮定)</li>
+      <li>大気は全ビームで共通、熱雑音と装置の雑音はビームごとに独立。ビーム間で大気が少しずれる効果も足せるようにする</li>
+      <li>1 ビーム・回転なしでは 2-B の結果と一致させる(回帰テスト)</li>
+    </ul>
+  </div>
+
+  <div class="block">
+    <h3>比べるスキャンパターン</h3>
+    <figure>
+      <img src="figs/2C_pattern_sketch.png" alt="ラスター(回転なし)、ラスター + 回転、リサージュ + 回転、デイジー + 回転の 4 つの軌跡のイメージ">
+      <figcaption>軌跡のイメージ図(評価結果ではない)。灰色が配列中心、色付きが 4 本のビーム。2 × 2 配置・間隔 50″・毎秒 1° で回転という仮の値で描いた。</figcaption>
+    </figure>
+    <div class="table-scroll"><table>
+      <thead><tr><th>パターン</th><th>中身</th><th>期待</th><th>心配な点</th></tr></thead>
+      <tbody>
+        <tr><td>ラスター(回転なし)</td><td>2-B と同じ往復</td><td>比較の基準</td><td>ビームの軌跡が重なり、行ごとにむらが出る</td></tr>
+        <tr><td>ラスター + 回転</td><td>往復しながら配列を回す</td><td>ビームの軌跡が散らばり、むらが減る</td><td>回転の速さと走査速度の兼ね合い</td></tr>
+        <tr><td>リサージュ</td><td>x と y を別の周期で正弦波に動かす</td><td>折り返しがなく無駄が少ない。各点を多方向から通る</td><td>地図の端に時間が偏る</td></tr>
+        <tr><td>デイジー</td><td>中心を何度も通る花びら形</td><td>中心が深い。加速度が小さい</td><td>外側が浅い。広い地図に不向き</td></tr>
+      </tbody>
+    </table></div>
+    <p class="muted">FMLO ならではの観点として、天体がビームを横切る速さが大気の変動より速いほど、PCA で天体と大気を見分けやすいはずです。パターンごとの速度の分布もこの観点で比べます。</p>
+  </div>
+
+  <div class="block">
+    <h3>評価の進め方(2 段階)</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th>段階</th><th>指標</th><th>計算</th></tr></thead>
+      <tbody>
+        <tr><td>① 軌跡だけ(雑音なし)</td><td>地図の各点の積分時間のむら、各点を各ビームが同じ時間ずつ見ているか、走査方向の多様さ、地図の上にいる時間の割合</td><td>数秒〜数分、ローカル</td></tr>
+        <tr><td>② 最後まで回す</td><td>目標の雑音に届くまでの観測時間、雑音の空間的なむら、フラックス回収率(2-B の 87 % と比べる)、走査方向の筋</td><td>上位 2〜3 パターン、Kaggle</td></tr>
+      </tbody>
+    </table></div>
+    <p>比較は同じ観測時間で行います。雑音除去は 1 つの方法に固定します(全ビームの地図から輝線モデルを作る方法。今のコードでほぼ動く)。全ビームをまとめて PCA する方法は、パターンが決まってから試します。</p>
+  </div>
+
+  <div class="block">
+    <h3>進め方</h3>
+    <ol>
+      <li>ビーム配列と回転の設定、軌跡を作る関数(ラスター、リサージュ、デイジー)</li>
+      <li>軌跡だけの評価ツールと比較図(①)</li>
+      <li>全ビームの観測(大気共通、熱雑音は独立)と雑音除去</li>
+      <li>上位パターンで最後まで回す比較(②)と、大気の相関を崩した場合の頑健さ</li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <h2>相談したいこと</h2>
+  <ol class="asks">
+    <li><strong>回転の仕組み</strong><span>連続的に回るのか、段階的か。回転の速さ。受信機自体を回すのか、像を回すのか。</span></li>
+    <li><strong>「均一な時間」の意味</strong><span>地図の各点の積分時間をそろえることか、各点を全ビームが同じ時間ずつ見ることか。両方の指標を出す予定です。</span></li>
+    <li><strong>受信機と望遠鏡の条件</strong><span>ビームの数・配置・間隔、周波数帯、LO は全ビーム共通か。望遠鏡の最大速度・最大加速度、想定する地図の大きさ。</span></li>
+    <li><strong>大気のビーム間の相関</strong><span>完全に共通として始めてよいか。Gateau で複数ビーム分の大気を作れるか。</span></li>
+    <li><strong>2-B の目減り(約 13 %)の扱い</strong><span>どこまで追うべきか。PCA による輝線の吸収として許容できる目安はあるか。</span></li>
+  </ol>
+</section>
+
+<section>
+  <h2>コードと再現方法</h2>
+  <ul class="muted">
+    <li>GitHub:ブランチ <code>feature/step2c-multibeam</code> の <code>step1_single_point/</code></li>
+    <li>2-B:<code>run_simulator.py</code>(設定 <code>config/simulator.yaml</code>)、OTF 比較 <code>run_step2_otf_vs_fmlo.py</code>(設定 <code>config/step2_otf_vs_fmlo_paper.yaml</code>)</li>
+    <li>Kaggle 用:<code>kaggle/run_simulator_kaggle.ipynb</code></li>
+    <li>2-C の設計案:<code>step2c_multibeam_plan.md</code></li>
+  </ul>
+</section>
+</div>
