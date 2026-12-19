@@ -1,0 +1,148 @@
+# 案 B:論文 Fig. 14 の Orion KL(CS 2–1)に似せた天体で、従来 OTF と FMLO を比べる設定(run_step2_otf_vs_fmlo.py)。
+# 観測・FMLO・雑音・除去・OTF は config/step2_otf_vs_fmlo_paper.yaml(論文の値、150 GHz)と同じ。変えたのは
+#   source(複数成分の天体)、removal.model_smooth_ch(1 = 平滑化なし)、comparison(論文と同じ km/s 幅)だけ。
+# 天体の値は論文 Fig. 14 を目で読んだ近似と、文献の典型値(記憶による)から置いた仮の値で、すべて「要確認」。
+# 目標は形の大まかな一致(細かい構造は合わせない)。600" マップなので Kaggle で実行する。
+
+seed: 20261005
+
+source:
+  # 評価用の代表値:line_fwhm_kms は「輝線のない帯域」のマスク(±2 FWHM)に使うので、最も広い成分(25 km/s)にする。
+  # center_* と sigma_arcsec はスペクトルの図の位置(中心・+1σ・+2σ)に使う。天体の生成には components を使う
+  sigma_arcsec: 40.0
+  line_fwhm_kms: 25.0
+  center_freq_ghz: 150.0
+  peak_k: 0.0               # components を使うので未使用
+  center_ra_arcsec: -80.0   # 核 1(Orion KL と思われる)の位置
+  center_dec_arcsec: 100.0
+  # 成分(座標はマップ中心からのオフセット。RA は東が正)。ピーク温度はビーム畳み込み前の値で、
+  # ビーム 11" とグリッディング(FWHM 15")の後の積分強度(basket weave の 30.5 km/s 幅)が
+  # Fig. 14 のカラーバーに近くなるように見積もった:尾根 約 35、核 1 約 100、核 2 約 70 K km/s(尾根を含む)
+  # 線幅:150 GHz で 1 ch = 1.95 km/s。尾根 3 km/s ≈ 1.5 ch
+  components:
+    - name: ridge           # 積分記号形フィラメント(ISF)の一部。南北にマップの外まで延びる。要確認
+      ra_arcsec: -80.0
+      dec_arcsec: 0.0
+      sigma_major_arcsec: 400.0   # 南北(σ)。マップ端 ±300" で中心の 0.75 倍
+      sigma_minor_arcsec: 40.0    # 東西(σ、FWHM 94" ≈ 0.18 pc @ 400 pc)
+      pa_deg: 0.0                 # 長軸を北向き。Fig. 14 ではわずかに傾いて見える(0–10°、要確認)
+      peak_k: 11.2
+      line_fwhm_kms: 3.0          # 静かな高密度ガスの CS の典型(数 km/s、要確認)
+    - name: core1_narrow    # 核 1(Orion KL と思われる)の狭い成分。要確認
+      ra_arcsec: -80.0
+      dec_arcsec: 100.0
+      sigma_major_arcsec: 15.0
+      peak_k: 9.3
+      line_fwhm_kms: 5.0
+    - name: core1_broad     # 核 1 の広い成分(アウトフロー・プラトー)。要確認
+      ra_arcsec: -80.0
+      dec_arcsec: 100.0
+      sigma_major_arcsec: 15.0
+      peak_k: 1.5
+      line_fwhm_kms: 25.0
+    - name: core2           # 核 2(Orion South と思われる)。南北に少し長い。要確認
+      ra_arcsec: -75.0
+      dec_arcsec: -10.0
+      sigma_major_arcsec: 30.0
+      sigma_minor_arcsec: 15.0
+      pa_deg: 0.0
+      peak_k: 7.6
+      line_fwhm_kms: 5.0
+
+cube:
+  half_extent_arcsec: 340.0 # 正解キューブの空間範囲 ±340"(スキャン範囲 ±300" より広く)
+  pixel_arcsec: 4.0         # ビーム FWHM 11" を約 3 画素で表す
+  margin_ch: 20
+
+pointing:                   # スキャンでは使わない(scan.center_* を使う)
+  ra_arcsec: null
+  dec_arcsec: null
+
+spectrometer:
+  # [論文 §4.2, §4.3] SAM45 の 4096 ch × 0.488 MHz(2000 MHz)を 2 ch ビニングした後の幅。
+  # 熱雑音はビニング後のチャンネル幅で直接作る(4096 ch で作って平均するのと同じ統計)
+  n_channels: 2048
+  channel_width_mhz: 0.9765625
+  center_freq_ghz: 150.0
+
+modulation:
+  # [論文 §4.6.1, Fig. 7] ジグザグ、FM 幅(全変調幅)120 MHz・FM ステップ 40 MHz/サンプル → −60 / −20 / +20 / +60 MHz の 4 段を往復。
+  # 整数チャンネルへの丸め:40 MHz = 40.96 ch → 41 ch、段は −61 / −20 / +21 / +62 ch(全幅 123 ch = 120.1 MHz)
+  # 端の段で 1 サンプルだけ止まる(論文本文に記述なし。端で 2 サンプル続くかどうかは 要確認)
+  pattern: stepped
+  dt_s: 0.1                 # [論文 §4.2] 10 Hz
+  half_width_ch: 61         # 60 MHz / 0.977 MHz = 61.44 ch
+  zigzag_step_ch: 41
+  cycle_jitter: false
+
+observation:
+  duration_s: 60.0          # scan.mode = single_point のときだけ使う
+
+noise:
+  thermal:
+    enabled: true
+    tsys_k: 230.0           # [論文 §4.6.1] FMLO マッピング時の典型値(LSB)。1 サンプル・1 ch の熱雑音 0.74 K
+  atmosphere:
+    enabled: true
+    model: colored          # f^-alpha の有色雑音。Gateau の出力は model: external で差し替える
+    alpha: 1.5              # 要確認
+    rms_k: 1.0              # 要確認
+    offset_k: 50.0          # 要確認
+    slope_frac: 0.1         # 要確認
+    external_path: null     # Gateau の .npy / .npz(配列 'atmosphere' または 'atmosphere_<パス名>')
+  instrument:
+    enabled: true           # 分光器チャンネルに固定された 1/f の利得変動
+    alpha: 1.0
+    rms_k: 0.1              # 要確認
+
+telescope:
+  beam_convolve: true
+  beam_fwhm_arcsec: 11.0    # [論文 §4.6.1] 98 GHz で 17" → 150 GHz に換算(17 × 98 / 150 = 11.1")
+
+scan:
+  mode: basket_weave        # x-scan と y-scan を統合
+  map_size_arcsec: 600.0    # [論文 表 2] l1 = l2 = 600"(10' × 10')
+  scan_speed_arcsec_s: 50.0 # [論文 表 2] l1 / t_scan = 600" / 12 s。1 サンプル 5"
+  row_spacing_arcsec: 6.0   # [論文 表 2] Δl = 6"(101 行)
+  # 論文の t_tran(折り返し 5 s)・t_app(助走 5 s)はモデル化していない
+  center_ra_arcsec: 0.0
+  center_dec_arcsec: 0.0
+
+mapping:
+  grid_pixel_arcsec: 10.0   # [論文 表 2] d = 10"
+  kernel: gaussian          # 論文は Bessel-Gauss の GCF(未実装のためガウシアン)
+  kernel_fwhm_arcsec: 15.0
+  kernel_support_fwhm: 1.5
+  basket_weave_method: weighted_mean
+
+removal:
+  method: iterative_pca
+  n_components: 5           # [論文 §4.3] K ≃ 5
+  mean_mode: none
+  max_iter: 20
+  tol: 0.05                 # [論文 §4.3] ε = 0.05
+  cutoff_sigma: 5.0         # [論文 §4.3] θ_cutoff = 5
+  # 論文は時系列を N ≈ 600 サンプルのチャンクに分けて PCA を独立に適用(§4.3)。未実装(1 パスまとめて PCA)
+  model_smooth_ch: 1         # 平滑化なし。尾根の線(3 km/s ≈ 1.5 ch)を判定前にならさない
+
+evaluation:
+  line_free_n_fwhm: 2.0
+
+# 従来 OTF(LO 固定・OFF 点を引く)。[論文 表 2] Orion KL の OTF 列の値
+otf:
+  off_interval_rows: 3      # [論文 表 2] N_seq_scan = 3(3 行ごとに OFF 点)
+  off_integration_s: 12.0   # [論文 表 2] t_off = 12 s
+  off_interpolation: linear # 前後の OFF を時間で線形補間
+  baseline_order: 1         # [論文 §4.3] PSW では 1 次のベースラインを引いた。OTF も同じとした
+  tsys_k: 210.0             # [論文 §4.6.1] OTF 観測時の典型値(FMLO は 230 K)
+  # 論文の t_tran(5 s)・t_off_tran(10 s)・t_app(5 s)は観測効率の計算だけに効くので模擬しない
+
+# 積分強度マップの積分範囲(輝線中心から ± 何 FWHM)
+# [論文 Fig. 14] 単一スキャン 50.5 km/s 幅、basket weave 30.5 km/s 幅(約 0.6 倍)
+comparison:
+  # [論文 Fig. 14] 単一スキャン vLSR = [−16.25, +34.25](50.5 km/s 幅)、basket weave [−6.25, +24.25](30.5 km/s 幅)。
+  # ここでは輝線中心(速度 0)を中心に同じ全幅をとる
+  single_half_width_fwhm: 1.0     # 未使用(*_width_kms が優先)
+  basket_half_width_fwhm: 0.6
+  single_width_kms: 50.5
+  basket_width_kms: 30.5

@@ -37,6 +37,25 @@ OFF_INTERPOLATIONS = ("linear", "nearest")
 
 
 @dataclass
+class SourceComponent:
+    """天体の 1 成分:空間は楕円ガウシアン、スペクトルはガウシアン
+
+    位置角 pa_deg は長軸の向きを北(+Dec)から東(+RA)へ測った角度(天文の慣例)。
+    sigma_minor_arcsec を省略すると円形(= sigma_major_arcsec)。
+    """
+
+    ra_arcsec: float
+    dec_arcsec: float
+    sigma_major_arcsec: float
+    peak_k: float
+    line_fwhm_kms: float
+    sigma_minor_arcsec: Optional[float] = None
+    pa_deg: float = 0.0
+    velocity_kms: float = 0.0     # 輝線中心(source.center_freq_ghz)からの速度のずれ(radio 定義)
+    name: str = ""
+
+
+@dataclass
 class SourceConfig:
     sigma_arcsec: float
     line_fwhm_kms: float
@@ -44,6 +63,16 @@ class SourceConfig:
     peak_k: float
     center_ra_arcsec: float
     center_dec_arcsec: float
+    # 複数成分の天体(案 B:Orion に似せた模型など)。指定すると、正解キューブは成分の和で作り、
+    # 上の sigma_arcsec・peak_k は天体の生成に使わない。line_fwhm_kms(輝線のない帯域のマスク)、
+    # center_*(スペクトルの図の位置など)は評価用の代表値としてそのまま使う
+    components: Optional[list] = None
+
+    def __post_init__(self):
+        if self.components is not None:
+            self.components = [c if isinstance(c, SourceComponent) else _build(SourceComponent, c,
+                                                                              f"source.components[{i}]")
+                               for i, c in enumerate(self.components)]
 
 
 @dataclass
@@ -198,10 +227,15 @@ class OtfConfig:
 
 @dataclass
 class ComparisonConfig:
-    """OTF と FMLO の比較図の積分範囲(輝線中心から ± 何 FWHM)。run_step2_otf_vs_fmlo.py だけが使う"""
+    """OTF と FMLO の比較図の積分範囲(輝線中心から ± 何 FWHM)。run_step2_otf_vs_fmlo.py だけが使う
+
+    *_width_kms(全幅 [km/s])を指定すると、FWHM の倍数より優先する(論文と同じ絶対幅で比べるとき)。
+    """
 
     single_half_width_fwhm: float = 1.0   # 単一スキャン(論文 Fig. 14 は 50.5 km/s 幅)
     basket_half_width_fwhm: float = 0.6   # basket weave(論文は 30.5 km/s 幅 = 約 0.6 倍)
+    single_width_kms: Optional[float] = None
+    basket_width_kms: Optional[float] = None
 
 
 @dataclass
@@ -336,6 +370,16 @@ def validate(cfg: Config) -> None:
         raise ValueError(
             f"source.center_freq_ghz は {BAND_MIN_GHZ}–{BAND_MAX_GHZ} GHz の範囲で指定してください"
         )
+    for i, c in enumerate(cfg.source.components or []):
+        if not (c.sigma_major_arcsec > 0 and (c.sigma_minor_arcsec is None or c.sigma_minor_arcsec > 0)
+                and c.line_fwhm_kms > 0 and np.isfinite(c.peak_k)):
+            raise ValueError(f"source.components[{i}] は sigma > 0、line_fwhm_kms > 0、有限の peak_k が必要です")
+    if cfg.source.components is not None and not cfg.source.components:
+        raise ValueError("source.components を使うときは 1 つ以上の成分が必要です")
+    for key in ("single_width_kms", "basket_width_kms"):
+        v = getattr(cfg.comparison, key)
+        if v is not None and not v > 0:
+            raise ValueError(f"comparison.{key} は正の値か null です")
     if cfg.removal.mean_mode not in MEAN_MODES:
         raise ValueError(f"removal.mean_mode は {MEAN_MODES} のいずれかです")
     if cfg.cube.margin_ch < 0:

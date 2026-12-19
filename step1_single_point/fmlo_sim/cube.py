@@ -8,7 +8,7 @@ from typing import Optional
 import numpy as np
 
 from .config import Config
-from .units import fwhm_to_sigma, velocity_width_to_freq_width
+from .units import C_KMS, fwhm_to_sigma, velocity_width_to_freq_width
 
 
 @dataclass
@@ -64,6 +64,8 @@ def make_gaussian_cube(cfg: Config, grid: FrequencyGrid):
     """
     src = cfg.source
     ra, dec = make_spatial_axes(cfg)
+    if src.components:
+        return make_component_cube(src.components, src.center_freq_ghz, ra, dec, grid.freq_ghz), ra, dec
     sigma_freq_ghz = fwhm_to_sigma(
         velocity_width_to_freq_width(src.line_fwhm_kms, src.center_freq_ghz)
     )
@@ -72,6 +74,40 @@ def make_gaussian_cube(cfg: Config, grid: FrequencyGrid):
     prof_freq = np.exp(-0.5 * ((grid.freq_ghz - src.center_freq_ghz) / sigma_freq_ghz) ** 2)
     cube = src.peak_k * np.einsum("i,j,k->ijk", prof_ra, prof_dec, prof_freq)
     return cube.astype(np.float32), ra, dec
+
+
+def elliptical_gaussian_map(ra, dec, comp):
+    """1 成分の空間分布 (n_ra, n_dec)。中心で 1。長軸は北から東へ pa_deg 傾ける"""
+    s_maj = comp.sigma_major_arcsec
+    s_min = comp.sigma_minor_arcsec if comp.sigma_minor_arcsec is not None else s_maj
+    pa = np.deg2rad(comp.pa_deg)
+    x = (ra - comp.ra_arcsec)[:, None]          # 東向き(+RA)
+    y = (dec - comp.dec_arcsec)[None, :]        # 北向き(+Dec)
+    u = x * np.sin(pa) + y * np.cos(pa)         # 長軸方向
+    w = x * np.cos(pa) - y * np.sin(pa)         # 短軸方向
+    return np.exp(-0.5 * ((u / s_maj) ** 2 + (w / s_min) ** 2))
+
+
+def line_profile(freq_ghz, center_freq_ghz, line_fwhm_kms, velocity_kms=0.0):
+    """ピーク 1 のガウシアン輝線。速度のずれは radio 定義(ν = ν0 (1 − v / c))"""
+    nu = center_freq_ghz * (1.0 - velocity_kms / C_KMS)
+    sigma = fwhm_to_sigma(velocity_width_to_freq_width(line_fwhm_kms, center_freq_ghz))
+    return np.exp(-0.5 * ((np.asarray(freq_ghz) - nu) / sigma) ** 2)
+
+
+def make_component_cube(components, center_freq_ghz, ra, dec, freq_ghz):
+    """複数成分(SourceComponent のリスト)の和の正解キューブ (n_ra, n_dec, n_freq) [K]
+
+    各成分は 空間分布 × スペクトル。輝線が実質 0 のチャンネル(ピークの 1e-8 未満)は足さない。
+    """
+    cube = np.zeros((ra.size, dec.size, np.asarray(freq_ghz).size), dtype=np.float32)
+    for comp in components:
+        spatial = (comp.peak_k * elliptical_gaussian_map(ra, dec, comp)).astype(np.float32)
+        prof = line_profile(freq_ghz, center_freq_ghz, comp.line_fwhm_kms, comp.velocity_kms)
+        sel = np.flatnonzero(prof >= 1e-8)
+        if sel.size:
+            cube[:, :, sel[0]:sel[-1] + 1] += spatial[:, :, None] * prof[sel[0]:sel[-1] + 1].astype(np.float32)
+    return cube
 
 
 def convolve_beam(cube, pixel_arcsec, beam_fwhm_arcsec, truncate=4.0):

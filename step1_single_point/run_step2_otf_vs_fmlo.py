@@ -112,9 +112,11 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
 
     # 積分範囲(輝線中心からの速度。radio 定義)
     vel = freq_to_velocity(grid.freq_ghz, src.center_freq_ghz)
-    half = {"x_scan": comparison["single_half_width_fwhm"] * src.line_fwhm_kms,
-            "y_scan": comparison["single_half_width_fwhm"] * src.line_fwhm_kms,
-            "basket_weave": comparison["basket_half_width_fwhm"] * src.line_fwhm_kms}
+    single = (comparison["single_width_kms"] / 2 if comparison["single_width_kms"]
+              else comparison["single_half_width_fwhm"] * src.line_fwhm_kms)
+    basket = (comparison["basket_width_kms"] / 2 if comparison["basket_width_kms"]
+              else comparison["basket_half_width_fwhm"] * src.line_fwhm_kms)
+    half = {"x_scan": single, "y_scan": single, "basket_weave": basket}
     f_valid = full_coverage_freq([o.shifts_ch for o in f_obs], start0, n_ch, n_wide)
     o_valid = np.zeros(n_wide, dtype=bool)
     o_valid[start0:start0 + n_ch] = True
@@ -150,15 +152,31 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
         else:
             on_t = tot_t = sum(p.n_time * cfg.modulation.dt_s for p in ps)
         s.update({"vrange_kms": [-half[r], half[r]], "cube_rmse_vs_reference_k": cube_eval["cube_rmse_vs_reference_k"],
-                  "cube_line_free_rms_k": cube_eval["cube_line_free_rms_k"], "on_time_s": on_t, "total_time_s": tot_t})
+                  "cube_line_free_rms_k": cube_eval["cube_line_free_rms_k"], "on_time_s": on_t, "total_time_s": tot_t,
+                  "regions": evaluation.region_stats(mom[k], mom_ref[k], spatial)})
         stats[k] = s
         rows.append({"method": meth, "scan": r, **s})
+
+    # 論文 Fig. 13 形式:basket weave のボクセル(積分範囲の速度 × 走査した画素)の散布図と直線の当てはめ。
+    # 誤差は各キューブの輝線のない帯域の RMS(論文は 3σ を使うが、傾きは σ の比だけで決まる)
+    bw = "basket_weave"
+    spatial_bw = scanned_pixels(map_grid, passes)
+    vox = spatial_bw[:, :, None] & vmask[bw][None, None, :]
+    sig = {meth: stats[(meth, bw)]["cube_line_free_rms_k"] or 0.0 for meth in ("FMLO", "OTF")}
+    scatter = {
+        "FMLO_vs_OTF": evaluation.deming_fit(cubes[("OTF", bw)][vox], cubes[("FMLO", bw)][vox], sig["OTF"], sig["FMLO"]),
+        "FMLO_vs_reference": evaluation.deming_fit(refs[("FMLO", bw)][vox], cubes[("FMLO", bw)][vox], 0.0, sig["FMLO"]),
+        "OTF_vs_reference": evaluation.deming_fit(refs[("OTF", bw)][vox], cubes[("OTF", bw)][vox], 0.0, sig["OTF"]),
+        "velocity_range_kms": [-half[bw], half[bw]],
+        "paper_FMLO_vs_OTF": {"a": 0.986, "a_err": 0.005},
+    }
 
     summary = {
         "config": cfg.to_dict(),
         "sampling": scan.sampling_summary(cfg, passes),
         "otf_time": o_time,
         "metrics": rows,
+        "voxel_scatter_basket_weave": scatter,
         "provenance": collect_provenance(_get_git_info(), cli_argv, config_path),
     }
     with open(outdir / "metrics_otf_vs_fmlo.json", "w", encoding="utf-8") as f:
@@ -181,6 +199,9 @@ def run(cfg, outdir, make_plots=True, cli_argv=None, config_path=None):
             outdir / "fig32_otf_vs_fmlo_residuals.png", mom, {r: mom_ref[("FMLO", r)] for r in ROW_LABELS},
             map_grid.ra_arcsec, map_grid.dec_arcsec, {r: ROW_LABELS[r].replace("\n", " ") for r in ROW_LABELS},
             stats)
+        plotting.plot_voxel_scatter(outdir / "fig33_voxel_scatter.png",
+                                    cubes[("OTF", bw)][vox], cubes[("FMLO", bw)][vox], refs[("FMLO", bw)][vox],
+                                    scatter)
     return summary
 
 
@@ -201,6 +222,17 @@ def main():
         print(f"{r['method']:<6}{r['scan']:<14}{f'{v[0]:.0f}〜{v[1]:+.0f}':>18}"
               f"{r['mom0_peak_kkms'] / r['mom0_peak_reference_kkms']:>10.3f}{r['flux_ratio']:>12.3f}"
               f"{r['mom0_residual_rms_kkms']:>10.3f}{_fmt(r['mom0_offsource_rms_kkms']):>11}{r['total_time_s']:>14.0f}")
+    print("領域ごとのフラックス比(基準の積分強度で分類。bright: 50 % 以上、extended: 10〜50 %、faint: 1〜10 %)")
+    for r in summary["metrics"]:
+        reg = r["regions"]
+        print(f"  {r['method']:<6}{r['scan']:<14}" + "  ".join(
+            f"{name} {_fmt(reg[name]['flux_ratio'])} (n={reg[name]['n_pixels']})" for name in ("bright", "extended", "faint"))
+            + f"  off 平均残差 {_fmt(reg['off']['mean_residual_kkms'])} K km/s")
+    sc = summary["voxel_scatter_basket_weave"]
+    print("ボクセルの散布図の傾き(basket weave。論文 Fig. 13 は FMLO / OTF = 0.986 ± 0.005)")
+    for key in ("FMLO_vs_OTF", "FMLO_vs_reference", "OTF_vs_reference"):
+        f = sc[key]
+        print(f"  {key:<20} a = {_fmt(f['a'])} ± {_fmt(f['a_err'])}  b = {_fmt(f['b'])} K  (n = {f['n']})")
     print(f"出力先: {args.outdir}")
 
 

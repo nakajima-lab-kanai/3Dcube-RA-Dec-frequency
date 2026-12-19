@@ -704,3 +704,29 @@ def plot_otf_vs_fmlo_residuals(path, maps: dict, references: dict, ra_axis, dec_
         for ax in axs[i]:
             _sky_axes(ax, ra_axis, dec_axis)
     _save(fig, path)
+
+
+def plot_voxel_scatter(path, otf_vox, fmlo_vox, ref_vox, fits: dict):
+    """論文 Fig. 13 形式:basket weave のボクセルの散布図(左 FMLO 対 OTF、右 FMLO 対 基準)と当てはめた直線"""
+    panels = [("OTF (K)", otf_vox, fits["FMLO_vs_OTF"], "FMLO vs OTF"),
+              ("Reference, noise-free (K)", ref_vox, fits["FMLO_vs_reference"], "FMLO vs reference")]
+    v = fits.get("velocity_range_kms")
+    fig, axs = plt.subplots(1, 2, figsize=(11.0, 5.0))
+    lo = float(np.nanmin([np.nanmin(otf_vox), np.nanmin(fmlo_vox), np.nanmin(ref_vox)]))
+    hi = float(np.nanmax([np.nanmax(otf_vox), np.nanmax(fmlo_vox), np.nanmax(ref_vox)]))
+    for ax, (xlabel, x, fit, title) in zip(axs, panels):
+        ax.hexbin(np.ravel(x), np.ravel(fmlo_vox), gridsize=80, bins="log", cmap="Blues", mincnt=1,
+                  extent=(lo, hi, lo, hi))
+        xx = np.array([lo, hi])
+        ax.plot(xx, xx, color="0.4", lw=0.8, ls="--", label="y = x")
+        if fit.get("a") is not None:
+            ax.plot(xx, fit["a"] * xx + fit["b"], color="tab:red", lw=1.2,
+                    label=f"a = {fit['a']:.3f} ± {fit['a_err']:.3f}, b = {fit['b']:.3f} K")
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("FMLO (K)")
+        ax.set_title(title)
+        ax.set_aspect("equal")
+        ax.legend(loc="upper left", fontsize=9)
+    sub = f" ({v[0]:+.1f} to {v[1]:+.1f} km/s)" if v else ""
+    fig.suptitle(f"Voxel-to-voxel comparison, basket weave{sub}. Paper Fig. 13: a = 0.986 ± 0.005 (FMLO vs OTF)")
+    _save(fig, path)

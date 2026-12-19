@@ -187,9 +187,11 @@ def make_figures(cfg, outdir, sky, passes, map_grid, grid, truth, reference, res
     viz_simulator.plot_cube_comparison(outdir / "sim06b_cube_vs_reference.png", cubes_ref, ra, dec, vel,
                                        in_line & freq_valid, dv, chan_vels,
                                        ("Reconstructed", "Reference (noise-free, same gridding)"))
-    i0, j0 = int(np.argmin(np.abs(ra))), int(np.argmin(np.abs(dec)))
-    i1 = int(np.argmin(np.abs(ra - src.sigma_arcsec)))
-    i2 = int(np.argmin(np.abs(ra - 2 * src.sigma_arcsec)))
+    # 天体中心(source.center_*)から RA 方向に 0 / +1σ / +2σ の位置
+    cx, cy = src.center_ra_arcsec, src.center_dec_arcsec
+    i0, j0 = int(np.argmin(np.abs(ra - cx))), int(np.argmin(np.abs(dec - cy)))
+    i1 = int(np.argmin(np.abs(ra - (cx + src.sigma_arcsec))))
+    i2 = int(np.argmin(np.abs(ra - (cx + 2 * src.sigma_arcsec))))
     spectra = {}
     for label, (i, j) in {f"center (RA {ra[i0]:.0f}\", Dec {dec[j0]:.0f}\")": (i0, j0),
                           f"RA {ra[i1]:+.0f}\" (1σ)": (i1, j0), f"RA {ra[i2]:+.0f}\" (2σ)": (i2, j0)}.items():

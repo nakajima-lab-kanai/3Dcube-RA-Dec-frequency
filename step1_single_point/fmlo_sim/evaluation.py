@@ -259,3 +259,58 @@ def evaluate_scan_cube(restored, reference, truth, spatial_mask, freq_valid, in_
         "n_eval_pixels": int(sm.sum()),
         "n_eval_voxels": int(vox.sum()),
     }
+
+
+# 積分強度マップの領域分け(基準 = 雑音なしの天体信号の積分強度に対する比)。
+# Orion に似せた模型では「明るい」≈ 核、「広がり」≈ 尾根にあたる
+MOM0_REGIONS = (("bright", 0.5, np.inf), ("extended", 0.1, 0.5), ("faint", 0.01, 0.1), ("off", -np.inf, 0.01))
+
+
+def region_stats(mom, mom_ref, spatial, regions=MOM0_REGIONS):
+    """積分強度マップを基準の明るさで領域に分け、領域ごとの回収率と残差を出す
+
+    flux_ratio : 領域内の積分強度の和の比(復元 / 基準)。基準の和が 0 に近い領域(off)は None
+    mean_residual_kkms : 領域内の (復元 − 基準) の平均。天体外の薄い負のへこみを見る
+    """
+    ok = spatial & np.isfinite(mom) & np.isfinite(mom_ref)
+    peak = float(np.max(mom_ref[ok])) if ok.any() else 0.0
+    out = {}
+    for name, lo, hi in regions:
+        sel = ok & (mom_ref >= lo * peak) & (mom_ref < hi * peak)
+        n = int(sel.sum())
+        ref_sum = float(mom_ref[sel].sum()) if n else 0.0
+        out[name] = {
+            "n_pixels": n,
+            "flux_ratio": float(mom[sel].sum() / ref_sum) if n and name != "off" and ref_sum > 0 else None,
+            "mean_residual_kkms": float(np.mean((mom - mom_ref)[sel])) if n else None,
+        }
+    return out
+
+
+def deming_fit(x, y, sigma_x, sigma_y):
+    """誤差つき直線 y = a x + b の当てはめ(Deming 回帰。x と y の両方に誤差)
+
+    論文 Fig. 13 の直交距離回帰(ODR)と同じ考え方。sigma_x = sigma_y なら直交回帰、
+    sigma_x = 0 なら y の x への最小二乗に一致する。誤差はブートストラップなしの近似(大標本)。
+    """
+    x = np.asarray(x, float).ravel()
+    y = np.asarray(y, float).ravel()
+    ok = np.isfinite(x) & np.isfinite(y)
+    x, y = x[ok], y[ok]
+    n = x.size
+    if n < 3:
+        return {"a": None, "b": None, "a_err": None, "n": int(n)}
+    mx, my = x.mean(), y.mean()
+    sxx = np.mean((x - mx) ** 2)
+    syy = np.mean((y - my) ** 2)
+    sxy = np.mean((x - mx) * (y - my))
+    if sigma_x <= 0:
+        a = sxy / sxx
+    else:
+        lam = (sigma_y / sigma_x) ** 2
+        a = (syy - lam * sxx + np.sqrt((syy - lam * sxx) ** 2 + 4 * lam * sxy ** 2)) / (2 * sxy)
+    b = my - a * mx
+    # 傾きの標準誤差(残差から見積もる近似)
+    resid = y - (a * x + b)
+    a_err = float(np.sqrt(np.mean(resid ** 2) / (n * sxx))) if sxx > 0 else None
+    return {"a": float(a), "b": float(b), "a_err": a_err, "n": int(n)}
