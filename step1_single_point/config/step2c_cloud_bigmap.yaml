@@ -1,0 +1,156 @@
+# 段階 2-C(C):地図を埋める分子雲を、雲の外側まで地図を広げて観測する(案 (b))。Kaggle 用(TASK = "mb_cloud")
+#   step2c_multibeam.yaml との違いは、この見出しと「★」の行だけ。
+#   σ 250"(半値幅 590")の雲を、地図 1500"(25')= σ の 6 倍で観測する。地図の端(中心から 750" = 3σ)では
+#   雲の明るさが中心の 1 % になり、雲の外側(輝線のない場所)が地図に入る。
+#   観測時間は面積に比例して 6.25 倍(2444 s × (1500 / 600)²)。1 画素あたりの雑音は地図 600" のときと同じ。
+#   メモリのため 512 ch(2048 ch ではリサージュ・らせんの joint が Kaggle の 30 GB を超える見込み)。
+seed: 20261005
+
+source:
+  sigma_arcsec: 250.0       # ★ 銀河系内の分子雲(40 pc の雲は 1〜8 kpc で 17' 以上)
+  line_fwhm_kms: 50.0       # 速度幅(FWHM)。150 GHz で 25.0 MHz = 25.6 ch
+  center_freq_ghz: 150.0
+  peak_k: 3.0               # ピーク強度 [K](ビーム畳み込み前)
+  center_ra_arcsec: 0.0
+  center_dec_arcsec: 0.0
+
+cube:
+  half_extent_arcsec: 800.0 # ★ 走査範囲 ±750" + ビームの配置 35" より広く
+  pixel_arcsec: 4.0         # ビーム FWHM 11" を約 3 画素で表す
+  margin_ch: 20
+
+pointing:                   # スキャンでは使わない(scan.center_* を使う)
+  ra_arcsec: null
+  dec_arcsec: null
+
+spectrometer:
+  # [論文 §4.2, §4.3] SAM45 の 4096 ch × 0.488 MHz(2000 MHz)を 2 ch ビニングした後の幅。
+  # 熱雑音はビニング後のチャンネル幅で直接作る(4096 ch で作って平均するのと同じ統計)
+  n_channels: 512           # ★ メモリのため(手元の比較 outputs/step2c_sizes_512 と同じ)
+  channel_width_mhz: 0.9765625
+  center_freq_ghz: 150.0
+
+modulation:
+  # [論文 §4.6.1, Fig. 7] ジグザグ、FM 幅(全変調幅)120 MHz・FM ステップ 40 MHz/サンプル → −60 / −20 / +20 / +60 MHz の 4 段を往復。
+  # 整数チャンネルへの丸め:40 MHz = 40.96 ch → 41 ch、段は −61 / −20 / +21 / +62 ch(全幅 123 ch = 120.1 MHz)
+  # 端の段で 1 サンプルだけ止まる(論文本文に記述なし。端で 2 サンプル続くかどうかは 要確認)
+  pattern: stepped
+  dt_s: 0.1                 # [論文 §4.2] 10 Hz
+  half_width_ch: 61         # 60 MHz / 0.977 MHz = 61.44 ch
+  zigzag_step_ch: 41
+  cycle_jitter: false
+
+observation:
+  duration_s: 60.0          # scan.mode = single_point のときだけ使う
+
+noise:
+  thermal:
+    enabled: true
+    tsys_k: 230.0           # [論文 §4.6.1] FMLO マッピング時の典型値(LSB)。1 サンプル・1 ch の熱雑音 0.74 K
+  atmosphere:
+    enabled: true
+    model: colored          # f^-alpha の有色雑音。Gateau の出力は model: external で差し替える
+    alpha: 1.5              # 要確認
+    rms_k: 1.0              # 要確認
+    offset_k: 50.0          # 要確認
+    slope_frac: 0.1         # 要確認
+    external_path: null     # Gateau の .npy / .npz(配列 'atmosphere' または 'atmosphere_<パス名>')
+  instrument:
+    enabled: true           # 分光器チャンネルに固定された 1/f の利得変動
+    alpha: 1.0
+    rms_k: 0.1              # 要確認
+
+telescope:
+  beam_convolve: true
+  beam_fwhm_arcsec: 11.0    # [論文 §4.6.1] 98 GHz で 17" → 150 GHz に換算(17 × 98 / 150 = 11.1")
+
+scan:
+  mode: basket_weave        # x-scan と y-scan を統合
+  map_size_arcsec: 1500.0   # ★ 25' × 25'(σ の 6 倍)
+  scan_speed_arcsec_s: 50.0 # [論文 表 2] l1 / t_scan = 600" / 12 s。1 サンプル 5"
+  row_spacing_arcsec: 6.0   # [論文 表 2] Δl = 6"(101 行)
+  # 論文の t_tran(折り返し 5 s)・t_app(助走 5 s)はモデル化していない
+  center_ra_arcsec: 0.0
+  center_dec_arcsec: 0.0
+
+mapping:
+  grid_pixel_arcsec: 10.0   # [論文 表 2] d = 10"
+  kernel: gaussian          # 論文は Bessel-Gauss の GCF(未実装のためガウシアン)
+  kernel_fwhm_arcsec: 15.0
+  kernel_support_fwhm: 1.5
+  basket_weave_method: weighted_mean
+
+removal:
+  method: iterative_pca
+  n_components: 5           # [論文 §4.3] K ≃ 5
+  mean_mode: none
+  max_iter: 20
+  tol: 0.05                 # [論文 §4.3] ε = 0.05
+  cutoff_sigma: 5.0         # [論文 §4.3] θ_cutoff = 5
+  # 論文は時系列を N ≈ 600 サンプルのチャンクに分けて PCA を独立に適用(§4.3)。未実装(1 パスまとめて PCA)
+  model_smooth_ch: 13       # 判定前の周波数方向の平滑化幅 [ch](輝線 FWHM 25.6 ch の約半分)
+
+evaluation:
+  line_free_n_fwhm: 2.0
+
+multibeam:
+  # 2 × 2、ビーム間隔 50"(ビーム FWHM 11" の約 4.5 倍)。要確認(ビーム数・配置・間隔)
+  offsets_arcsec: [[-25.0, -25.0], [25.0, -25.0], [-25.0, 25.0], [25.0, 25.0]]
+  rotation:
+    # 基準:ビーム配置は空(RA・Dec)に対して固定。野辺山 45m の FOREST はローテーターで視野の回転を補償する
+    mode: fixed             # fixed / constant_rate / per_pass(fixed 以外は比較用)
+    start_deg: 0.0
+    rate_deg_s: 0.0         # mode: constant_rate のときだけ使う
+    step_deg: 0.0
+  atmosphere_decorrelation: 0.0   # 大気のビーム間のずれ(0 = 全ビーム共通)。頑健さの試験で振る
+  removal_mode: per_beam          # per_beam(案 B)/ joint(案 C:全ビームまとめて PCA)
+
+trajectory:
+  pattern: basket_weave     # sweep で振る
+  total_time_s: 15275.0     # ★ 2444 s × 6.25(面積に比例。1 画素あたりの雑音を地図 600" と同じに)
+  turnaround_s: 5.0         # [論文 表 2] t_tran = 5 s。ラスターの折り返しの間は記録しない
+  lissajous_ratio: null      # null:観測時間全体でちょうど 1 回閉じる (N+1)/N(最も密)
+  lissajous_amplitude_arcsec: null   # null なら map_size / 2
+  lissajous_phase_deg: 90.0
+  daisy_radius_arcsec: null # null なら map_size / 2
+  daisy_precession: 0.0819
+  spiral_radius_arcsec: null
+  spiral_n_cycles: 2
+  max_speed_arcsec_s: 100.0 # 望遠鏡の速度の上限。要確認(仮の値)
+  max_accel_arcsec_s2: 20.0 # 加速度の上限。要確認(50"/s の折り返しを 5 s で行う加速度)
+
+coverage:
+  region_size_arcsec: 1250.0 # ★ 評価する円の直径(地図 1500" の端のカーネルの裾を除く。半径 625" = 2.5σ)
+  fine_pixel_arcsec: 3.0
+  n_direction_bins: 6
+  visit_block_s: 5.0
+  slow_speed_frac: 0.25
+
+# 全組み合わせ(パターン × 配列 × 回転)を評価する。各項目は上の設定への上書き
+sweep:
+  patterns:
+    basket_weave: {trajectory.pattern: basket_weave}
+    raster_x: {trajectory.pattern: raster_x}
+    lissajous: {trajectory.pattern: lissajous}                                   # 密(比を自動)
+    lissajous_1.1: {trajectory.pattern: lissajous, trajectory.lissajous_ratio: 1.1}  # 10 周で閉じる図形のくり返し
+    daisy: {trajectory.pattern: daisy}
+    spiral: {trajectory.pattern: spiral}
+  arrays:
+    single: {multibeam.offsets_arcsec: [[0.0, 0.0]]}
+    2x2_50: {multibeam.offsets_arcsec: [[-25.0, -25.0], [25.0, -25.0], [-25.0, 25.0], [25.0, 25.0]]}
+  rotations:
+    # 基準は fixed_0(空に固定)。per_pass_45 / rate_* は比較用
+    fixed_0: {multibeam.rotation.mode: fixed, multibeam.rotation.start_deg: 0.0}
+    fixed_26.6: {multibeam.rotation.mode: fixed, multibeam.rotation.start_deg: 26.565}   # tan θ = 1/2:走査と直交する方向にビームが等間隔に並ぶ角度
+    per_pass_45: {multibeam.rotation.mode: per_pass, multibeam.rotation.start_deg: 0.0, multibeam.rotation.step_deg: 45.0}
+    rate_0.1: {multibeam.rotation.mode: constant_rate, multibeam.rotation.start_deg: 0.0, multibeam.rotation.rate_deg_s: 0.1}
+    rate_1: {multibeam.rotation.mode: constant_rate, multibeam.rotation.start_deg: 0.0, multibeam.rotation.rate_deg_s: 1.0}
+  # run_step2c_multibeam.py(FMLO を最後まで回す比較)の条件:[パターン, 配列, 回転] × sigmas × removal_modes
+  simulation:
+    conditions:
+      - [basket_weave, single, "-"]            # 1 ビームの基準
+      - [basket_weave, 2x2_50, fixed_0]
+      - [spiral, 2x2_50, fixed_0]
+      - [lissajous, 2x2_50, fixed_0]
+    sigmas: [250.0]
+    removal_modes: [per_beam, joint]           # 1 ビームでは joint は per_beam と同じなので飛ばす

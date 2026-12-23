@@ -147,25 +147,33 @@ def make_noise_components(noise_cfg, spectrometer, grid, shifts_ch, dt_s, rngs, 
         ))
     atm = noise_cfg.atmosphere
     if atm.enabled:
-        shape = atmosphere_shape(grid.freq_ghz, grid.center_freq_ghz, grid.bandwidth_ghz, atm.slope_frac)
-        if atm.model in ("colored", "turbulent"):
-            series = colored_noise_timeseries(n_time, dt_s, atm.alpha, atm.rms_k, rngs["atmosphere"])
-        elif atm.model == "random_walk":
-            series = random_walk_timeseries(n_time, atm.rms_k, rngs["atmosphere"])
-        elif atm.model == "external":
-            series = load_external_atmosphere(atm.external_path, n_time, grid.n_wide,
-                                              grid.freq_ghz, key=external_key)
-        else:
-            series = laminar_noise_timeseries(n_time, dt_s, atm.rms_k, rngs["atmosphere"])
-        if series.ndim == 2:
-            # 空の周波数ごとの外部配列:天体と同じ窓で切り出す
-            comps.add("atmosphere", modulate(series, shifts_ch, grid.start0, n_ch))
-        else:
-            comps.add("atmosphere", atmosphere_noise(series, shape, shifts_ch, grid.start0, n_ch, atm.offset_k))
+        series = atmosphere_series(atm, n_time, dt_s, rngs["atmosphere"], grid, external_key)
+        comps.add("atmosphere", atmosphere_tod(atm, series, grid, shifts_ch))
     inst = noise_cfg.instrument
     if inst.enabled:
         comps.add("instrument", instrument_noise(n_time, n_ch, dt_s, inst.alpha, inst.rms_k, rngs["instrument"]))
     return comps
+
+
+def atmosphere_series(atm, n_time, dt_s, rng, grid, external_key=None):
+    """大気の時間変動 (n_time,) [K]、または外部の空の周波数ごとの配列 (n_time, n_wide)"""
+    if atm.model in ("colored", "turbulent"):
+        return colored_noise_timeseries(n_time, dt_s, atm.alpha, atm.rms_k, rng)
+    if atm.model == "random_walk":
+        return random_walk_timeseries(n_time, atm.rms_k, rng)
+    if atm.model == "external":
+        return load_external_atmosphere(atm.external_path, n_time, grid.n_wide, grid.freq_ghz, key=external_key)
+    return laminar_noise_timeseries(n_time, dt_s, atm.rms_k, rng)
+
+
+def atmosphere_tod(atm, series, grid, shifts_ch):
+    """大気の時系列 (n_time, n_channels) [K]。series は atmosphere_series の戻り値(シフト量と同じ長さ)"""
+    n_ch = grid.n_channels
+    if np.ndim(series) == 2:
+        # 空の周波数ごとの外部配列:天体と同じ窓で切り出す
+        return modulate(series, shifts_ch, grid.start0, n_ch)
+    shape = atmosphere_shape(grid.freq_ghz, grid.center_freq_ghz, grid.bandwidth_ghz, atm.slope_frac)
+    return atmosphere_noise(series, shape, shifts_ch, grid.start0, n_ch, atm.offset_k)
 
 
 def atmosphere_shape(freq_ghz, center_freq_ghz, bandwidth_ghz, slope_frac):

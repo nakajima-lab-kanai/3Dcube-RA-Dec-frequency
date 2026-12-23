@@ -1,0 +1,48 @@
+# 段階 2-C:地球の自転への対応(run_step2c_sky_motion.py)
+#   base の設定(150 GHz・4 ビーム・basket weave)に common → targets → receivers / errors の順で上書きする。
+#   天体の形はガウシアンのまま。targets は「空のどこにあるか」(自転の効き方)だけを変える。
+base: step2c_multibeam.yaml
+
+common:
+  spectrometer.n_channels: 512
+  trajectory.pattern: basket_weave
+  cube.half_extent_arcsec: 360.0              # 時計が 1 秒ずれると視野が 15" 動くので、base(340")より広くする
+  multibeam.removal_mode: joint
+  sky_motion.enabled: true
+  sky_motion.start_hour_angle_h: -0.3404      # 観測時間 2444 s のまん中で南中(視野の回転が最も速い)
+
+targets:
+  orion:                                      # 南中の仰角 約 49°(Orion KL の座標)
+    sky_motion.source_ra_deg: 83.8104
+    sky_motion.source_dec_deg: -5.375
+  m51:                                        # 南中の仰角 約 79°(天頂に近く、視野が速く回る)
+    sky_motion.source_ra_deg: 202.4696
+    sky_motion.source_dec_deg: 47.1953
+
+# 受信機の回し方。解析ではビームの位置を正しく補正する
+receivers:
+  telescope_fixed: {multibeam.rotation.mode: fixed, multibeam.rotation.frame: telescope}
+  sky_fixed: {multibeam.rotation.mode: fixed, multibeam.rotation.frame: sky}
+  constant_rate: {multibeam.rotation.mode: constant_rate, multibeam.rotation.rate_deg_s: 0.1, multibeam.rotation.frame: telescope}
+
+# 位置の誤差。受信機は望遠鏡に固定(telescope_fixed)
+errors:
+  no_rotation_correction: {sky_motion.correct_field_rotation: false}
+  angle_1deg: {sky_motion.angle_error_deg: 1.0}
+  angle_3deg: {sky_motion.angle_error_deg: 3.0}
+  angle_10deg: {sky_motion.angle_error_deg: 10.0}
+  angle_20deg: {sky_motion.angle_error_deg: 20.0}
+  clock_0.1s: {sky_motion.clock_error_s: 0.1}
+  clock_0.3s: {sky_motion.clock_error_s: 0.3}
+  clock_1s: {sky_motion.clock_error_s: 1.0}
+  sync_0.02s: {sky_motion.sync_error_s: 0.02}
+  sync_0.05s: {sky_motion.sync_error_s: 0.05}
+  sync_0.1s: {sky_motion.sync_error_s: 0.1}
+  sync_0.2s: {sky_motion.sync_error_s: 0.2}
+
+# 雑音と雑音除去も入れて最後まで回す条件(ほかは位置の誤差だけの計算)
+full:
+  sigmas: [5.0, 50.0]
+  cases: [telescope_fixed, sky_fixed, constant_rate, no_rotation_correction]
+position_only:
+  sigmas: [5.0, 50.0]

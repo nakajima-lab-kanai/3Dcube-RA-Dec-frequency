@@ -33,6 +33,12 @@ REMOVAL_METHODS = ("simple_pca", "iterative_pca")
 SCAN_MODES = ("single_point", "x_scan", "y_scan", "basket_weave")
 MAPPING_KERNELS = ("gaussian",)
 BASKET_WEAVE_METHODS = ("weighted_mean", "fourier")
+ROTATION_MODES = ("fixed", "constant_rate", "per_pass")
+ROTATION_FRAMES = ("sky", "telescope")
+FOCAL_PLANES = ("cassegrain", "nasmyth")
+MULTIBEAM_REMOVAL_MODES = ("per_beam", "joint")
+MULTIBEAM_LAYOUTS = ("explicit", "grid", "hex", "line")
+TRAJECTORY_PATTERNS = ("raster_x", "raster_y", "basket_weave", "lissajous", "daisy", "spiral")
 OFF_INTERPOLATIONS = ("linear", "nearest")
 
 
@@ -239,6 +245,163 @@ class ComparisonConfig:
 
 
 @dataclass
+class RotationConfig:
+    """ビーム配列(受信機)の回転角 θ(t)。ビーム b の空の位置は p_b(t) = c(t) + R(θ(t)) o_b
+
+    fixed         : θ = start_deg(回さない)
+    constant_rate : θ = start_deg + rate_deg_s × t(連続的に回す)
+    per_pass      : θ = start_deg + step_deg × (パスの番号)(パスの間だけ回す)
+
+    frame(sky_motion.enabled = true のときに意味を持つ):
+      sky       : 上の角度は空(RA・Dec)に対する角度。自転による視野の回転は、受信機を逆に回して打ち消している
+      telescope : 上の角度は望遠鏡に対する角度。空に対する角度は、視野の回転の分だけさらに変わる
+    """
+
+    mode: str = "fixed"
+    start_deg: float = 0.0
+    rate_deg_s: float = 0.0
+    step_deg: float = 0.0
+    frame: str = "sky"
+
+
+def layout_offsets(layout, spacing_arcsec, grid_shape=(2, 2), hex_rings=1, line_n=2) -> np.ndarray:
+    """ビーム配置からビームの相対座標 (n_beams, 2) [arcsec] を作る(配列中心が原点)
+
+    grid : grid_shape = [n_x, n_y] の格子。隣のビームとの間隔 spacing。並びは x が速く変わる
+           (2 × 2 なら [[-s/2, -s/2], [s/2, -s/2], [-s/2, s/2], [s/2, s/2]]。これまでの 2x2_50 と同じ順番)
+    hex  : 中心 1 ビーム + 六角形の環 hex_rings 重(1 環で 7 ビーム、2 環で 19 ビーム)。隣との間隔 spacing
+    line : RA 方向に line_n ビームを一列に並べる
+    ビームの順番は乱数の割り当て(ビーム b の乱数)を決めるので、同じ設定なら毎回同じ順番になる。
+    """
+    s = float(spacing_arcsec)
+    if layout == "grid":
+        nx, ny = (int(v) for v in grid_shape)
+        xs = (np.arange(nx) - (nx - 1) / 2.0) * s
+        ys = (np.arange(ny) - (ny - 1) / 2.0) * s
+        return np.array([[x, y] for y in ys for x in xs], dtype=float)
+    if layout == "line":
+        xs = (np.arange(int(line_n)) - (int(line_n) - 1) / 2.0) * s
+        return np.column_stack([xs, np.zeros_like(xs)])
+    if layout == "hex":
+        pts = [(0, 0)]
+        # 軸座標 (q, r) の 6 方向。環は「方向 4 に k 歩」の点から始め、方向 0〜5 に k 歩ずつ進むと一周する
+        dirs = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
+        for k in range(1, int(hex_rings) + 1):
+            q, r = -k, k
+            for dq, dr in dirs:
+                for _ in range(k):
+                    pts.append((q, r))
+                    q, r = q + dq, r + dr
+        q, r = np.array(pts, dtype=float).T
+        return np.column_stack([s * (q + r / 2.0), s * (np.sqrt(3) / 2.0) * r])
+    raise ValueError(f"未知の multibeam.layout です: {layout}")
+
+
+@dataclass
+class MultibeamConfig:
+    """マルチビーム受信機(段階 2-C)
+
+    ビームの位置(配列中心からの相対座標)の決め方は 2 通り:
+      layout = explicit : offsets_arcsec [[ΔRA, ΔDec], ...] をそのまま使う
+      layout = grid / hex / line : spacing_arcsec(隣のビームとの間隔)と grid_shape / hex_rings / line_n から作る
+                                   (layout_offsets を参照)。このとき offsets_arcsec は使わない
+    ビームの大きさは telescope.beam_fwhm_arcsec(全ビーム共通)。
+    """
+
+    offsets_arcsec: list = dataclasses.field(default_factory=lambda: [[0.0, 0.0]])
+    layout: str = "explicit"
+    spacing_arcsec: float = 50.0
+    grid_shape: list = dataclasses.field(default_factory=lambda: [2, 2])
+    hex_rings: int = 1
+    line_n: int = 2
+    rotation: RotationConfig = dataclasses.field(default_factory=RotationConfig)
+    # 大気の時間変動のビーム間のずれ d(0 = 全ビーム共通)。ビーム b の変動 = sqrt(1 − d²) 共通 + d 独立
+    atmosphere_decorrelation: float = 0.0
+    # 雑音除去:per_beam = ビームごとに PCA、輝線モデルは全ビームの地図から(設計案の案 B)
+    #           joint    = 全ビームのチャンネルを横に並べた 1 つの行列に PCA(案 C。大気の成分をビーム間で共有)
+    removal_mode: str = "per_beam"
+
+    @property
+    def offsets(self) -> np.ndarray:
+        if self.layout == "explicit":
+            return np.asarray(self.offsets_arcsec, dtype=float).reshape(-1, 2)
+        return layout_offsets(self.layout, self.spacing_arcsec, self.grid_shape, self.hex_rings, self.line_n)
+
+    @property
+    def n_beams(self) -> int:
+        return self.offsets.shape[0]
+
+
+@dataclass
+class TrajectoryConfig:
+    """配列中心の軌跡(段階 2-C のスキャンパターン)。大きさ・速さは scan.map_size_arcsec・scan_speed_arcsec_s
+
+    pattern:
+      raster_x / raster_y / basket_weave : 往復ラスター。行数は total_time_s に収まる数にし、行間隔は
+                                           map_size / (行数 - 1)。折り返しに turnaround_s かかり、その間は記録しない
+      lissajous : x = A sin(s)、y = A sin(r s + φ)(A = lissajous_amplitude_arcsec、null なら map_size / 2、
+                  r = lissajous_ratio。null なら観測時間全体でちょうど 1 回閉じる (N+1)/N を選ぶ = 最も密な図形)
+      daisy     : 中心を通る花びら。r = R sin(s)、方位角 = daisy_precession × s(R = daisy_radius_arcsec)
+      spiral    : 一定速度のアルキメデスらせん。外向き・内向きを spiral_n_cycles 回くり返す
+    lissajous / daisy の s は一定の割合で進め、平均速度が scan_speed_arcsec_s になるようにする。
+    """
+
+    pattern: str = "basket_weave"
+    total_time_s: float = 2444.0        # 観測時間の合計(折り返しを含む)[s]。パターンの比較はこれをそろえる
+    turnaround_s: float = 5.0           # ラスターの折り返し時間 [s](論文 表 2 の t_tran = 5 s)
+    lissajous_ratio: Optional[float] = None
+    lissajous_amplitude_arcsec: Optional[float] = None   # None なら map_size / 2
+    lissajous_phase_deg: float = 90.0
+    daisy_radius_arcsec: Optional[float] = None   # None なら map_size / 2
+    daisy_precession: float = 0.0819
+    spiral_radius_arcsec: Optional[float] = None  # None なら map_size / 2
+    spiral_n_cycles: int = 2
+    max_speed_arcsec_s: float = 100.0   # 望遠鏡の速度の上限(評価用の仮の値) 要確認
+    max_accel_arcsec_s2: float = 20.0   # 加速度の上限(評価用の仮の値。50"/s の折り返しを 5 s で行う加速度) 要確認
+
+
+@dataclass
+class SkyMotionConfig:
+    """地球の自転(日周運動)と、位置の誤差(段階 2-C)。くわしくは sky_motion.py
+
+    enabled = false なら、空は止まっていて追尾は完璧とみなす(これまでと同じ計算)。
+    観測の開始は start_utc(時刻)か start_hour_angle_h(時角 [h]。0 が南中)で指定する。両方あれば時角を使う。
+    """
+
+    enabled: bool = False
+    site_lat_deg: float = 35.9447      # 野辺山 45m 要確認
+    site_lon_deg: float = 138.4726     # 東経 要確認
+    source_ra_deg: float = 0.0         # 地図の中心の天体の座標
+    source_dec_deg: float = 0.0
+    start_utc: Optional[str] = None    # 例 "2026-12-22T14:00:00"(時差の指定がなければ UTC。日本時間は +09:00 を付ける)
+    start_hour_angle_h: Optional[float] = None
+    focal_plane: str = "cassegrain"    # cassegrain(視野の回転 = 視差角だけ。45m は仰角の分は加わらない:2026-12-22 確認)/ nasmyth(± 仰角が加わる)
+    nasmyth_sign: float = 1.0
+    min_elevation_deg: float = 12.0    # 観測できる仰角の範囲(仮の値) 要確認
+    max_elevation_deg: float = 85.0
+    # 解析で使う位置の誤差
+    correct_field_rotation: bool = True
+    angle_error_deg: float = 0.0
+    clock_error_s: float = 0.0
+    sync_error_s: float = 0.0
+
+    def __post_init__(self):
+        if self.start_utc is not None:     # YAML は引用符のない時刻を datetime として読む
+            self.start_utc = self.start_utc.isoformat() if hasattr(self.start_utc, "isoformat") else str(self.start_utc)
+
+
+@dataclass
+class CoverageConfig:
+    """軌跡だけの評価(段階 2-C)の設定"""
+
+    region_size_arcsec: float = 500.0   # 評価する領域(中心の正方形の一辺 / 円の直径)[arcsec]
+    fine_pixel_arcsec: float = 3.0      # ビーム尺度のむら(筋)を見る細かいグリッド [arcsec]
+    n_direction_bins: int = 6           # 走査方向の多様さを測るビン数(0〜180°)
+    visit_block_s: float = 5.0          # 「別々の訪問」を数える時間の区切り [s]
+    slow_speed_frac: float = 0.25       # 速度がこの割合 × scan_speed 未満を「遅い」とする
+
+
+@dataclass
 class Config:
     seed: int
     source: SourceConfig
@@ -255,6 +418,10 @@ class Config:
     mapping: MappingConfig = dataclasses.field(default_factory=MappingConfig)
     otf: OtfConfig = dataclasses.field(default_factory=OtfConfig)
     comparison: ComparisonConfig = dataclasses.field(default_factory=ComparisonConfig)
+    multibeam: MultibeamConfig = dataclasses.field(default_factory=MultibeamConfig)
+    trajectory: TrajectoryConfig = dataclasses.field(default_factory=TrajectoryConfig)
+    coverage: CoverageConfig = dataclasses.field(default_factory=CoverageConfig)
+    sky_motion: SkyMotionConfig = dataclasses.field(default_factory=SkyMotionConfig)
 
     @property
     def n_time(self) -> int:
@@ -325,6 +492,15 @@ def _apply_override(data: dict, key: str, value, schema=None) -> None:
             node[p] = {}   # YAML に無いセクション(既定値を持つもの)を作る
         node = node[p]
         cls = field_cls
+
+
+def multibeam_n_beams(data: dict, overrides: Optional[dict] = None) -> int:
+    """YAML の辞書と上書き(sweep の 1 項目など)から、ビーム数だけを求める(配置 layout にも対応)"""
+    d = {"multibeam": copy.deepcopy(data.get("multibeam") or {})}
+    for key, value in (overrides or {}).items():
+        if key.startswith("multibeam."):
+            _apply_override(d, key, value, schema=Config)
+    return _build(MultibeamConfig, d["multibeam"], "multibeam").n_beams
 
 
 def parse_set_args(items) -> dict:
@@ -414,7 +590,88 @@ def validate(cfg: Config) -> None:
         raise ValueError("otf.tsys_k は正の値か null です")
     if o.off_interpolation not in OFF_INTERPOLATIONS:
         raise ValueError(f"otf.off_interpolation は {OFF_INTERPOLATIONS} のいずれかです")
+    validate_multibeam(cfg)
+    validate_sky_motion(cfg)
     validate_observing(cfg.spectrometer, cfg.modulation, cfg.noise, cfg.n_time)
+
+
+def validate_multibeam(cfg: Config) -> None:
+    """マルチビーム・軌跡・被覆評価の設定(段階 2-C)の検証"""
+    mb = cfg.multibeam
+    if mb.layout not in MULTIBEAM_LAYOUTS:
+        raise ValueError(f"multibeam.layout は {MULTIBEAM_LAYOUTS} のいずれかです")
+    if mb.layout == "explicit":
+        try:
+            off = np.asarray(mb.offsets_arcsec, dtype=float)
+        except (TypeError, ValueError):
+            raise ValueError("multibeam.offsets_arcsec は [[ΔRA, ΔDec], ...] の数値のリストです")
+        if off.ndim != 2 or off.shape[1] != 2 or off.shape[0] < 1 or not np.all(np.isfinite(off)):
+            raise ValueError("multibeam.offsets_arcsec は [[ΔRA, ΔDec], ...](1 ビーム以上)の形です")
+    else:
+        if not (np.isfinite(mb.spacing_arcsec) and mb.spacing_arcsec > 0):
+            raise ValueError("multibeam.spacing_arcsec は正の値です")
+        gs = np.asarray(mb.grid_shape)
+        if gs.shape != (2,) or np.any(gs < 1) or np.any(gs != np.round(gs)):
+            raise ValueError("multibeam.grid_shape は [n_x, n_y](1 以上の整数)です")
+        if not (int(mb.hex_rings) == mb.hex_rings and mb.hex_rings >= 0 and int(mb.line_n) == mb.line_n
+                and mb.line_n >= 1):
+            raise ValueError("multibeam.hex_rings は 0 以上、line_n は 1 以上の整数です")
+    # ビームの大きさに対して正解キューブの画素が粗すぎないか(FWHM を 2.5 画素以上で表す)。
+    # 速さ優先のテストでは粗い画素を使うので、止めずに警告だけ出す
+    if cfg.telescope.beam_convolve and cfg.telescope.beam_fwhm_arcsec < 2.5 * cfg.cube.pixel_arcsec:
+        import warnings
+        warnings.warn(f"telescope.beam_fwhm_arcsec = {cfg.telescope.beam_fwhm_arcsec}\" に対して "
+                      f"cube.pixel_arcsec = {cfg.cube.pixel_arcsec}\" が粗い(FWHM / 2.5 以下を推奨)", stacklevel=2)
+    if mb.rotation.mode not in ROTATION_MODES:
+        raise ValueError(f"multibeam.rotation.mode は {ROTATION_MODES} のいずれかです")
+    if not 0.0 <= mb.atmosphere_decorrelation <= 1.0:
+        raise ValueError("multibeam.atmosphere_decorrelation は 0〜1 です")
+    if mb.removal_mode not in MULTIBEAM_REMOVAL_MODES:
+        raise ValueError(f"multibeam.removal_mode は {MULTIBEAM_REMOVAL_MODES} のいずれかです")
+    t = cfg.trajectory
+    if t.pattern not in TRAJECTORY_PATTERNS:
+        raise ValueError(f"trajectory.pattern は {TRAJECTORY_PATTERNS} のいずれかです")
+    if not (t.total_time_s > 0 and t.turnaround_s >= 0 and t.daisy_precession > 0
+            and t.spiral_n_cycles >= 1 and t.max_speed_arcsec_s > 0 and t.max_accel_arcsec_s2 > 0):
+        raise ValueError("trajectory の時間・比・回数・上限は正の値です(turnaround_s は 0 以上)")
+    for key in ("lissajous_ratio", "lissajous_amplitude_arcsec", "daisy_radius_arcsec", "spiral_radius_arcsec"):
+        v = getattr(t, key)
+        if v is not None and not v > 0:
+            raise ValueError(f"trajectory.{key} は正の値か null です")
+    c = cfg.coverage
+    if not (c.region_size_arcsec > 0 and c.fine_pixel_arcsec > 0 and c.n_direction_bins >= 2
+            and c.visit_block_s > 0 and 0 < c.slow_speed_frac < 1):
+        raise ValueError("coverage の値が不正です(正の値、n_direction_bins >= 2、0 < slow_speed_frac < 1)")
+
+
+def validate_sky_motion(cfg: Config) -> None:
+    """自転と位置の誤差の設定の検証"""
+    sm, rot = cfg.sky_motion, cfg.multibeam.rotation
+    if rot.frame not in ROTATION_FRAMES:
+        raise ValueError(f"multibeam.rotation.frame は {ROTATION_FRAMES} のいずれかです")
+    if not sm.enabled:
+        # 効かない設定を黙って無視しない
+        if rot.frame == "telescope":
+            raise ValueError("multibeam.rotation.frame = telescope には sky_motion.enabled = true が必要です")
+        if not sm.correct_field_rotation or sm.angle_error_deg or sm.clock_error_s or sm.sync_error_s:
+            raise ValueError("sky_motion の位置の誤差は sky_motion.enabled = true のときだけ使えます")
+        return
+    if sm.focal_plane not in FOCAL_PLANES:
+        raise ValueError(f"sky_motion.focal_plane は {FOCAL_PLANES} のいずれかです")
+    if sm.nasmyth_sign not in (1, -1):
+        raise ValueError("sky_motion.nasmyth_sign は 1 か -1 です")
+    if not (-90 <= sm.site_lat_deg <= 90 and -90 < sm.source_dec_deg < 90):
+        raise ValueError("sky_motion の緯度・赤緯の範囲が不正です")
+    if not 0 <= sm.min_elevation_deg < sm.max_elevation_deg <= 90:
+        raise ValueError("sky_motion は 0 <= min_elevation_deg < max_elevation_deg <= 90 が必要です")
+    if sm.start_hour_angle_h is None:
+        if sm.start_utc is None:
+            raise ValueError("sky_motion には start_utc か start_hour_angle_h が必要です")
+        from .sky_motion import parse_utc
+        try:
+            parse_utc(sm.start_utc)
+        except ValueError:
+            raise ValueError(f"sky_motion.start_utc を読めません: {sm.start_utc}(例 2026-12-22T14:00:00)")
 
 
 def config_from_dict(data: dict, overrides: Optional[dict] = None) -> Config:
