@@ -110,6 +110,48 @@ def sky_geometry(time_s, sm) -> SkyGeometry:
 
 
 # ---------------------------------------------------------------------------
+# Az-El に平行な走査
+# ---------------------------------------------------------------------------
+
+def azel_raster_to_sky(azel: traj_mod.Trajectory, sm, center=(0.0, 0.0)) -> traj_mod.Trajectory:
+    """(ΔAz cos El, ΔEl) で書いた軌跡(地図の中心を追尾した座標)を、各時刻に (RA, Dec) のずれへ直す
+
+    azel の ra_arcsec / dec_arcsec には ΔAz cos El / ΔEl が入っている。どちらの座標も地図の中心を接点とする
+    接平面の座標なので、変換は視野の回転 −q(t) だけの回転になる(受信機座標は x の向きが Az と逆)。
+    """
+    q = sky_geometry(azel.time_s, sm).parallactic_deg
+    ra, dec = traj_mod.place_beams(np.zeros(azel.n_time), np.zeros(azel.n_time), [[1.0, 0.0], [0.0, 1.0]], -q)
+    x, y = -azel.ra_arcsec, azel.dec_arcsec
+    return traj_mod.Trajectory(azel.name + "_azel", azel.time_s, center[0] + x * ra[0] + y * ra[1],
+                               center[1] + x * dec[0] + y * dec[1], azel.pass_index, azel.elapsed_s, azel.dt_s)
+
+
+def sky_to_azel_offset(ra_arcsec, dec_arcsec, parallactic_deg):
+    """(RA, Dec) のずれ (..., n_time) を (ΔAz cos El, ΔEl) に戻す(azel_raster_to_sky の逆)"""
+    q = np.deg2rad(parallactic_deg)
+    c, s = np.cos(q), np.sin(q)
+    return -(c * ra_arcsec - s * dec_arcsec), s * ra_arcsec + c * dec_arcsec
+
+
+def tangent_to_sphere(x_arcsec, y_arcsec, lon0_deg, lat0_deg):
+    """接平面(心射図法)の座標 → 球面の座標 [deg]。x は経度が増える向き、y は緯度が増える向き"""
+    x, y = np.deg2rad(np.asarray(x_arcsec) / ARCSEC_PER_DEG), np.deg2rad(np.asarray(y_arcsec) / ARCSEC_PER_DEG)
+    p = np.deg2rad(lat0_deg)
+    den = np.cos(p) - y * np.sin(p)
+    lon = lon0_deg + np.rad2deg(np.arctan2(x, den))
+    lat = np.rad2deg(np.arctan2(np.sin(p) + y * np.cos(p), np.hypot(x, den)))
+    return lon, lat
+
+
+def sphere_to_tangent(lon_deg, lat_deg, lon0_deg, lat0_deg):
+    """球面の座標 → 接平面(心射図法)の座標 [arcsec](tangent_to_sphere の逆)"""
+    d, b, p = np.deg2rad(np.asarray(lon_deg) - lon0_deg), np.deg2rad(lat_deg), np.deg2rad(lat0_deg)
+    den = np.sin(p) * np.sin(b) + np.cos(p) * np.cos(b) * np.cos(d)
+    k = np.rad2deg(1.0) * ARCSEC_PER_DEG / den
+    return k * np.cos(b) * np.sin(d), k * (np.cos(p) * np.sin(b) - np.sin(p) * np.cos(b) * np.cos(d))
+
+
+# ---------------------------------------------------------------------------
 # ビームの位置
 # ---------------------------------------------------------------------------
 

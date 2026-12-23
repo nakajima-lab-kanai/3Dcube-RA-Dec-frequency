@@ -39,6 +39,8 @@ FOCAL_PLANES = ("cassegrain", "nasmyth")
 MULTIBEAM_REMOVAL_MODES = ("per_beam", "joint")
 MULTIBEAM_LAYOUTS = ("explicit", "grid", "hex", "line")
 TRAJECTORY_PATTERNS = ("raster_x", "raster_y", "basket_weave", "lissajous", "daisy", "spiral")
+TRAJECTORY_FRAMES = ("radec", "azel")
+OFFSETS_FRAMES = ("receiver", "azel")
 OFF_INTERPOLATIONS = ("linear", "nearest")
 
 
@@ -309,6 +311,10 @@ class MultibeamConfig:
     """
 
     offsets_arcsec: list = dataclasses.field(default_factory=lambda: [[0.0, 0.0]])
+    # offsets_arcsec の軸(layout = explicit のとき):
+    #   receiver : これまでどおり (ΔRA, ΔDec) と同じ向きの受信機座標(x = Az が減る向き、y = 天頂の向き)
+    #   azel     : (ΔAz cos El, ΔEl)。+ΔAz は方位角が増える向き。受信機座標には x の符号を変えて直す
+    offsets_frame: str = "receiver"
     layout: str = "explicit"
     spacing_arcsec: float = 50.0
     grid_shape: list = dataclasses.field(default_factory=lambda: [2, 2])
@@ -324,7 +330,8 @@ class MultibeamConfig:
     @property
     def offsets(self) -> np.ndarray:
         if self.layout == "explicit":
-            return np.asarray(self.offsets_arcsec, dtype=float).reshape(-1, 2)
+            off = np.asarray(self.offsets_arcsec, dtype=float).reshape(-1, 2)
+            return off * [-1.0, 1.0] if self.offsets_frame == "azel" else off
         return layout_offsets(self.layout, self.spacing_arcsec, self.grid_shape, self.hex_rings, self.line_n)
 
     @property
@@ -347,6 +354,11 @@ class TrajectoryConfig:
     """
 
     pattern: str = "basket_weave"
+    # ラスターの行の向き。radec:RA・Dec に平行 / azel:天体を追尾しながら Az・El に平行(sky_motion が必要。
+    # raster_x は Az 方向に走って El 方向にずらす。raster_y はその逆)
+    frame: str = "radec"
+    # ラスターの行間隔 [arcsec]。指定すると行数は領域を覆う最小の数になり、total_time_s は使わない
+    row_spacing_arcsec: Optional[float] = None
     total_time_s: float = 2444.0        # 観測時間の合計(折り返しを含む)[s]。パターンの比較はこれをそろえる
     turnaround_s: float = 5.0           # ラスターの折り返し時間 [s](論文 表 2 の t_tran = 5 s)
     lissajous_ratio: Optional[float] = None
@@ -622,6 +634,10 @@ def validate_multibeam(cfg: Config) -> None:
         import warnings
         warnings.warn(f"telescope.beam_fwhm_arcsec = {cfg.telescope.beam_fwhm_arcsec}\" に対して "
                       f"cube.pixel_arcsec = {cfg.cube.pixel_arcsec}\" が粗い(FWHM / 2.5 以下を推奨)", stacklevel=2)
+    if mb.offsets_frame not in OFFSETS_FRAMES:
+        raise ValueError(f"multibeam.offsets_frame は {OFFSETS_FRAMES} のいずれかです")
+    if mb.offsets_frame == "azel" and (mb.layout != "explicit" or mb.rotation.frame != "telescope"):
+        raise ValueError("multibeam.offsets_frame = azel には layout = explicit と rotation.frame = telescope が必要です")
     if mb.rotation.mode not in ROTATION_MODES:
         raise ValueError(f"multibeam.rotation.mode は {ROTATION_MODES} のいずれかです")
     if not 0.0 <= mb.atmosphere_decorrelation <= 1.0:
@@ -631,6 +647,13 @@ def validate_multibeam(cfg: Config) -> None:
     t = cfg.trajectory
     if t.pattern not in TRAJECTORY_PATTERNS:
         raise ValueError(f"trajectory.pattern は {TRAJECTORY_PATTERNS} のいずれかです")
+    is_raster = t.pattern in ("raster_x", "raster_y", "basket_weave")
+    if t.frame not in TRAJECTORY_FRAMES:
+        raise ValueError(f"trajectory.frame は {TRAJECTORY_FRAMES} のいずれかです")
+    if t.frame == "azel" and not (is_raster and cfg.sky_motion.enabled):
+        raise ValueError("trajectory.frame = azel はラスターと sky_motion.enabled = true のときだけ使えます")
+    if t.row_spacing_arcsec is not None and not (is_raster and t.row_spacing_arcsec > 0):
+        raise ValueError("trajectory.row_spacing_arcsec は正の値か null で、ラスターのときだけ使えます")
     if not (t.total_time_s > 0 and t.turnaround_s >= 0 and t.daisy_precession > 0
             and t.spiral_n_cycles >= 1 and t.max_speed_arcsec_s > 0 and t.max_accel_arcsec_s2 > 0):
         raise ValueError("trajectory の時間・比・回数・上限は正の値です(turnaround_s は 0 以上)")

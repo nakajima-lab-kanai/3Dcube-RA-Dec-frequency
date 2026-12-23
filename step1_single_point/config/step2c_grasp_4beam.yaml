@@ -1,0 +1,36 @@
+# 段階 2-C:光学計算(GRASP)のビーム配置を使った 4 ビーム受信機と、1 度四方の Az-El ラスター
+#   base の設定に common → targets の順で上書きする。step2c_multibeam.yaml(50"・11")は変えない。
+base: step2c_multibeam.yaml
+
+# ビーム配置とビームサイズの出典
+provenance:
+  source: 研究室メンバーによる GRASP の光学計算(2026-12-23 にスクリーンショットで受け取った)
+  frequency_ghz: null         # 未確認。画像に周波数の記載がない。計算した人に聞いて埋める
+  frequency_note: "未確認(画像に記載なし)。シミュレーターは 150 GHz とみなして使う"
+  beam_names: [rot30, rot301, rot302, rot303]
+  hpbw_xy_arcsec: [[10.36, 10.44], [10.43, 10.49], [10.43, 10.40], [10.44, 10.40]]
+  summary: 隣の間隔 平均 23.16"、対角 平均 32.76"、HPBW 平均 10.42"、重心 (+0.12", +0.28")
+  assumptions:                # どれも要確認
+    - +ΔAz は方位角が増える向き(逆なら配置が左右反転する)
+    - ΔAz は空の上の角度(cos El を掛けた値)
+    - 仰角が変わっても配置は変わらない
+
+common:
+  telescope.beam_fwhm_arcsec: 10.42            # 4 ビームの x・y の平均
+  multibeam.layout: explicit
+  multibeam.offsets_frame: azel
+  multibeam.offsets_arcsec: [[-15.69, 4.50], [4.36, 16.15], [-4.06, -15.59], [15.88, -3.95]]   # (ΔAz, ΔEl)
+  multibeam.rotation.mode: fixed               # 受信機は回さない。向きの変化はソフトウェアで補正する
+  multibeam.rotation.frame: telescope
+  sky_motion.enabled: true
+  trajectory.frame: azel
+  trajectory.pattern: raster_x                 # Az 方向に走り、El 方向にずらす
+  trajectory.row_spacing_arcsec: 13.6          # 4 ビームの線の間隔が最大 5.15"(HPBW の半分)になる最大の幅
+  trajectory.turnaround_s: 5.0                 # [論文 表 2] t_tran
+  scan.map_size_arcsec: 3600.0
+  scan.scan_speed_arcsec_s: 50.0               # [論文 表 2]
+
+# 観測日は仮。観測時間のまん中で南中するように、開始時刻は作図のときに計算して図に書く
+targets:
+  orion_kl: {date_jst: "2027-01-15", ra_deg: 83.8104, dec_deg: -5.375, label: "Orion KL"}
+  m51: {date_jst: "2027-01-15", ra_deg: 202.4696, dec_deg: 47.1953, label: "M51"}

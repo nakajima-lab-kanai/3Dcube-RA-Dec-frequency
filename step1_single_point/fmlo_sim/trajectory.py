@@ -15,6 +15,10 @@
 lissajous / daisy は s を一定の割合 ω で進め、長時間の平均速度が scan_speed になるよう ω を決める
 (速度は一定ではない)。spiral は scan_speed で進むが、中心付近は加速度の上限に収まるよう速度を落とす。
 
+ラスターの行間隔は trajectory.row_spacing_arcsec で直接指定もできる(行数は領域を覆う最小の数)。
+trajectory.frame = azel なら、天体を追尾しながら Az・El に平行なラスターを描く。Trajectory に入る位置は、
+各時刻の視野の回転 f(t) で RA・Dec に直したもの(受信機座標 (−ΔAz cos El, ΔEl) を f(t) だけ回す)。
+
 簡略化:ラスターの折り返しは「記録しない時間」として数えるだけで、その間の動きは作らない。
 """
 from __future__ import annotations
@@ -56,11 +60,13 @@ class Trajectory:
 # パターン
 # ---------------------------------------------------------------------------
 
-def raster_segment(direction, map_size, speed, dt, pass_time, turnaround, t0=0.0, pass_index=0):
+def raster_segment(direction, map_size, speed, dt, pass_time, turnaround, t0=0.0, pass_index=0,
+                   row_spacing=None):
     """1 方向の往復ラスター。pass_time(折り返しを含む)に収まる行数で領域を埋める
 
     1 行のサンプル数は round(L / (v Δt)) + 1。行数 n は n t_row + (n − 1) t_turn <= pass_time を満たす最大
-    (2 以上)、行間隔は L / (n − 1)。Returns (time, along, across, elapsed, n_rows, spacing)
+    (2 以上)、行間隔は L / (n − 1)。row_spacing を与えると pass_time は使わず、領域を覆う最小の行数にする
+    (行は中心に対して対称。端の行は領域の少し外に出ることがある)。Returns (time, along, across, elapsed, n_rows, spacing)
     """
     if direction not in ("x", "y"):
         raise ValueError(f"direction は 'x' か 'y' です: {direction}")
@@ -70,24 +76,30 @@ def raster_segment(direction, map_size, speed, dt, pass_time, turnaround, t0=0.0
     n_rows = max(2, int(np.floor((pass_time + turnaround) / (t_row + turnaround) + 1e-9)))
     spacing = map_size / (n_rows - 1)
     half = map_size / 2.0
+    first, last = -half, half
+    if row_spacing is not None:
+        spacing = float(row_spacing)
+        n_rows = max(2, int(np.ceil(map_size / spacing - 1e-9)) + 1)
+        first, last = -(n_rows - 1) * spacing / 2.0, (n_rows - 1) * spacing / 2.0
     along = -half + np.arange(n_along) * step
     t_list, a_list, c_list = [], [], []
     for k in range(n_rows):
         t_list.append(t0 + k * (t_row + turnaround) + np.arange(n_along) * dt)
         a_list.append(along if k % 2 == 0 else along[::-1])
-        c_list.append(np.full(n_along, min(-half + k * spacing, half)))
+        c_list.append(np.full(n_along, min(first + k * spacing, last)))
     elapsed = n_rows * t_row + (n_rows - 1) * turnaround
     return (np.concatenate(t_list), np.concatenate(a_list), np.concatenate(c_list), elapsed, n_rows, spacing)
 
 
-def raster(directions, map_size, speed, dt, total_time, turnaround, center=(0.0, 0.0)) -> Trajectory:
+def raster(directions, map_size, speed, dt, total_time, turnaround, center=(0.0, 0.0),
+           row_spacing=None) -> Trajectory:
     """1 方向または複数方向(basket weave)のラスター。パスの間にも折り返し 1 回分の時間を置く"""
     n_pass = len(directions)
     pass_time = (total_time - turnaround * (n_pass - 1)) / n_pass
     t0 = 0.0
     ts, ras, decs, pis = [], [], [], []
     for i, d in enumerate(directions):
-        t, a, c, el, _, _ = raster_segment(d, map_size, speed, dt, pass_time, turnaround, t0, i)
+        t, a, c, el, _, _ = raster_segment(d, map_size, speed, dt, pass_time, turnaround, t0, i, row_spacing)
         ra, dec = (a, c) if d == "x" else (c, a)
         ts.append(t)
         ras.append(ra)
@@ -209,7 +221,11 @@ def make_trajectory(cfg) -> Trajectory:
     p = tr.pattern
     if p in ("raster_x", "raster_y", "basket_weave"):
         dirs = {"raster_x": ["x"], "raster_y": ["y"], "basket_weave": ["x", "y"]}[p]
-        return raster(dirs, L, v, dt, T, tr.turnaround_s, center)
+        if tr.frame == "azel":
+            from . import sky_motion          # 循環 import を避けるため、ここで読む
+            azel = raster(dirs, L, v, dt, T, tr.turnaround_s, row_spacing=tr.row_spacing_arcsec)
+            return sky_motion.azel_raster_to_sky(azel, cfg.sky_motion, center)
+        return raster(dirs, L, v, dt, T, tr.turnaround_s, center, tr.row_spacing_arcsec)
     if p == "lissajous":
         return lissajous(tr.lissajous_amplitude_arcsec or L / 2.0, tr.lissajous_ratio, tr.lissajous_phase_deg,
                          v, dt, T, center)
