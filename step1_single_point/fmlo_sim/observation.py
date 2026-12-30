@@ -382,6 +382,8 @@ def observe(sky: SkyCube, setup: ObservingSetup) -> Observation:
 
     # 雑音(成分ごとに生成して登録する。スキャンと共用の関数)
     comps = noise.make_noise_components(setup.noise, setup.spectrometer, grid, shifts, dt, rngs)
+    if setup.noise.fm_gain.enabled:
+        comps.add("fm_gain", noise.fm_gain_tod(setup.noise.fm_gain, grid, shifts, signal_tod + comps.total()))
 
     return Observation(
         setup=setup, grid=grid, cube_identity=dict(sky.identity), pixel=pixel,

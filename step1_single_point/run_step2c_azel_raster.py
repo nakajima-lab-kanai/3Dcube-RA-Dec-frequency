@@ -1,6 +1,6 @@
 """段階 2-C:1 度四方の Az-El ラスターを、Az-El と RA-Dec の両方で 4 ビーム分描く
 
-  python run_step2c_azel_raster.py --targets orion_kl --row-spacing 13.6
+  python run_step2c_azel_raster.py --targets dec_p20 --row-spacing 13.6
 雑音や天体は計算しない(軌跡だけ)。出力:
   fig_azel_raster_<天体>_step<行間隔>.png と、同じ名前の .json(条件と、線の間隔の確認)
 線の間隔:望遠鏡をずらす幅ではなく、4 ビーム分を合わせた隣の線との間隔。RA-Dec では自転で行が少しずつ傾くので、

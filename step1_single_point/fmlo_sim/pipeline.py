@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import cube as cube_mod
-from . import evaluation, iterative, modulation, noise, observation, removal
+from . import evaluation, iterative, line_detection, modulation, noise, observation, removal
 from .config import MEAN_MODES, Config
 
 
@@ -148,27 +148,40 @@ class IterativeReduction(Reduction):
     iterative: removal.IterativePcaResult = None
 
 
-def point_model_fn(shifts_ch, start0, n_wide, n_channels, n_time, cutoff_sigma):
+def point_model_fn(shifts_ch, start0, n_wide, n_channels, n_time, cutoff_sigma,
+                   noise_estimator="mad", detect_smooth_ch=(1,), positive_only=False,
+                   peak_fraction=0.0):
     """固定点観測の輝線モデル:復調・時間平均 → σ-cutoff → 再変調"""
+    legacy = noise_estimator == "mad" and tuple(detect_smooth_ch) == (1,) and not positive_only and not peak_fraction
+    n_call = [0]                              # 反復の回数(閾値の下限を少しずつ下げる)
 
     def model_fn(cleaned_list):
         out = []
         for cleaned in cleaned_list:
             spec, hits = modulation.demodulate(cleaned, shifts_ch, start0, n_wide)
-            model, *_ = iterative.make_noise_free_model(spec, hits, n_time, cutoff_sigma)
+            if legacy:
+                model, *_ = iterative.make_noise_free_model(spec, hits, n_time, cutoff_sigma)
+            else:
+                model, _ = line_detection.line_model(spec, hits, n_time, cutoff_sigma, noise_estimator, detect_smooth_ch,
+                                                     positive_only, peak_fraction * line_detection.PEAK_FRACTION_DECAY ** n_call[0])
             out.append(modulation.modulate(model, shifts_ch, start0, n_channels))
+        n_call[0] += 1
         return out
 
     return model_fn
 
 
 def reduce_observed_iterative(observed, shifts_ch, start0, n_wide, n_components, mean_mode,
-                              max_iter, tol, cutoff_sigma, label="iterative_pca"):
+                              max_iter, tol, cutoff_sigma, label="iterative_pca",
+                              noise_estimator="mad", detect_smooth_ch=(1,), positive_only=False,
+                   peak_fraction=0.0):
     """反復 PCA → 復調(正解は使わない)。BlindReduction と反復の記録を返す"""
     n_time, n_ch = np.shape(observed)
     res = removal.iterative_pca(
         [observed], n_components, mean_mode,
-        point_model_fn(shifts_ch, start0, n_wide, n_ch, n_time, cutoff_sigma), max_iter, tol,
+        point_model_fn(shifts_ch, start0, n_wide, n_ch, n_time, cutoff_sigma, noise_estimator, detect_smooth_ch,
+                       positive_only, peak_fraction),
+        max_iter, tol,
     )
     restored, hits = modulation.demodulate(res.cleaned[0], shifts_ch, start0, n_wide)
     return BlindReduction(label, n_components, mean_mode, res.pca[0], restored, hits), res
@@ -183,6 +196,8 @@ def reduce_iterative(sim: Simulation, n_components=None, mean_mode=None,
     blind, res = reduce_observed_iterative(
         sim.observed, sim.shifts_ch, grid.start0, grid.n_wide, k, mode,
         cfg.removal.max_iter, cfg.removal.tol, cfg.removal.cutoff_sigma, label,
+        cfg.removal.noise_estimator, cfg.removal.detect_smooth_ch, cfg.removal.detect_positive_only,
+        cfg.removal.detect_peak_fraction,
     )
     metrics = evaluation.evaluate(
         blind.restored_k, sim.truth_k, blind.hits, cfg.n_time, grid.freq_ghz,

@@ -6,7 +6,7 @@
 使い方:
     python run_step2c_sky_motion.py                              # outputs/step2c_sky_motion/ に両方
     python run_step2c_sky_motion.py --study position
-    python run_step2c_sky_motion.py --study full --targets m51 --sigmas 5
+    python run_step2c_sky_motion.py --study full --targets dec_p47 --sigmas 5
     python run_step2c_sky_motion.py --set sky_motion.start_utc=2026-12-22T13:00:00+09:00 \\
         --set sky_motion.start_hour_angle_h=null                 # 時刻で指定
 

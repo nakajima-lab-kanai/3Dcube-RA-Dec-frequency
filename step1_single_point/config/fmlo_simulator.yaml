@@ -1,0 +1,116 @@
+# マルチビーム + FMLO + OTF シミュレーターの設定(run_multibeam_simulator.py)
+#   天体(ガウシアン)→ 走査 → FMLO 観測 → 反復 PCA → 3D キューブ → 評価 を 1 本で回す。
+#   変えたい値はここを書き換えるか、--set source.sigma_arcsec=100 のように上書きする。
+#   [論文] は Taniguchi et al. 2020 の値、「要確認」は根拠がまだない仮の値。
+seed: 20261005
+
+# ---- 行の向き(--raster A / B / both で選ぶ)----
+raster_modes:
+  A:                                   # 行を RA に平行にする(受信機は回さない)
+    trajectory.frame: radec
+    trajectory.tiles_per_side: 1
+  B:                                   # 行は Az-El に平行。地図を 2 × 2 に分け、1.3 倍の大きさで重ねる
+    trajectory.frame: azel
+    trajectory.tiles_per_side: 2
+    trajectory.tile_overlap: 1.3
+
+# ---- 1. 天体(ガウシアン)----
+source:
+  sigma_arcsec: 300.0                  # 大きさ(σ)[arcsec]
+  line_fwhm_kms: 50.0                  # 線幅(FWHM)
+  peak_k: 3.0                          # 強さ [K](ビームで畳み込む前)
+  center_freq_ghz: 150.0
+  center_ra_arcsec: 0.0
+  center_dec_arcsec: 0.0
+
+# ---- 2. 走査 ----
+scan:
+  mode: basket_weave                   # このシミュレーターでは使わない(走査は trajectory で決まる)
+  map_size_arcsec: 3600.0              # 地図の一辺(1 度)
+  scan_speed_arcsec_s: 50.0            # [論文 表 2]
+trajectory:
+  pattern: raster_x                    # raster_x / raster_y
+  row_spacing_arcsec: 13.6             # 望遠鏡を 1 行ごとにずらす幅
+  turnaround_s: 5.0                    # [論文 表 2] 折り返し
+sky_motion:                            # 地球の自転(野辺山 45m)
+  enabled: true
+  source_dec_deg: 20.0                 # 仮の赤緯。特定の天体ではない(空の回る速さが決まる)
+  start_hour_angle_h: null             # null なら、観測のまん中で南中する
+  start_utc: null
+
+# ---- 3. 受信機と観測 ----
+telescope:
+  beam_convolve: true
+  beam_fwhm_arcsec: 10.42              # GRASP の光学計算(研究室メンバー、2026-12-23)。150 GHz と仮定(要確認)
+multibeam:                             # 同じ光学計算の配置。隣の間隔 23.16"、約 30° の傾き
+  layout: explicit                     # grid / hex / line と spacing_arcsec でも指定できる(offsets_frame は receiver にする)
+  offsets_frame: azel                  # (ΔAz, ΔEl)
+  offsets_arcsec: [[-15.69, 4.50], [4.36, 16.15], [-4.06, -15.59], [15.88, -3.95]]
+  rotation: {mode: fixed, frame: telescope}    # 受信機は回さず、向きの変化はソフトウェアで補正する
+  atmosphere_decorrelation: 0.0        # 大気のビーム間のずれ(0 = 全ビーム共通)
+  removal_mode: per_beam               # per_beam / joint(全ビームまとめて PCA)
+spectrometer:
+  n_channels: 512                      # 500 MHz 分。論文は 2048 ch(2000 MHz。メモリと時間が約 4 倍になる)
+  channel_width_mhz: 0.9765625         # [論文 §4.2]
+  center_freq_ghz: 150.0
+modulation:                            # [論文 §4.6.1] 全幅 120 MHz、4 段
+  pattern: stepped
+  dt_s: 0.1
+  half_width_ch: 61
+  zigzag_step_ch: 41
+  dead_time_s: 0.008                   # [論文 §4.1] LO の切り替えで観測できない時間(0.1 s のうち 8 ms。効率 0.92)
+observation:
+  duration_s: 60.0                     # このシミュレーターでは使わない
+noise:
+  thermal: {enabled: true, tsys_k: 230.0}                        # [論文 §4.6.1]
+  atmosphere: {enabled: true, model: colored, alpha: 1.5, rms_k: 1.0, offset_k: 50.0, slope_frac: 0.1}   # 要確認
+  instrument: {enabled: true, alpha: 1.0, rms_k: 0.1}            # 要確認
+  fm_gain: {enabled: false}            # 周波数で変わる利得(約 250 MHz 周期)。true で加える
+
+# ---- 4. 雑音の除去 ----
+removal:
+  method: iterative_pca
+  n_components: 3                      # 除く成分の数 K(論文は約 5)
+  mean_mode: none
+  chunk_s: 60.0                        # [論文 §4.3] 約 60 s ごとに区切って PCA(行の途中では切らない)
+  max_iter: 40
+  tol: 0.01                            # 輝線モデルの変化がこれ未満で止める。論文 §4.3 は 0.05 だが、小さな地図の試験では
+                                       # 0.05 だと復元の途中で止まった(散布図の傾き 0.96 → 0.01 なら 0.996)
+  cutoff_sigma: 5.0                    # [論文 §4.3]
+  model_smooth_ch: 13
+
+# ---- 比べる相手:従来の OTF(LO を固定し、OFF 点を引く)----
+#   天体・ビーム・走査の速さ・行間隔・雑音は FMLO と同じ。行は RA に平行。
+#   行のはじめの助走(論文 表 2 の t_app = 5 s)は、FMLO と従来 OTF のどちらにも入れていない
+otf:
+  tile_size_arcsec: 1200.0             # [論文 §5.3.3・表 2] 1 度四方の従来 OTF は 20' 四方の 9 区画に分ける
+  off_interval_rows: 1                 # [論文 表 2、1 度四方] 1 行ごとに OFF 点
+  off_integration_s: 24.0              # [論文 表 2、1 度四方] 1 行と同じ長さ
+  off_transition_s: 10.0               # [論文 表 2] 天体と OFF 点の間の移動(片道)
+  off_interpolation: linear
+  baseline_order: 1                    # 輝線のない所で 1 次の直線を引く
+  tsys_k: null                         # null なら FMLO と同じ
+  max_hours_per_night: 8.0             # 1 晩の上限(仮の値)。収まらなければ何晩かに分け、毎晩南中を中心にする
+
+# ---- 5. 地図 ----
+cube:
+  pixel_arcsec: 4.0                    # 正解の地図の画素
+  half_extent_arcsec: 340.0            # このシミュレーターでは使わない(走査の範囲に合わせて自動で決まる)
+  margin_ch: 20
+mapping:
+  grid_pixel_arcsec: 10.0
+  kernel: gaussian
+  kernel_fwhm_arcsec: 14.2             # ビームの約 1.36 倍
+  kernel_support_fwhm: 1.5
+pointing: {ra_arcsec: null, dec_arcsec: null}
+evaluation:
+  line_free_n_fwhm: 2.0
+
+# ---- 動作確認(--quick):小さな地図で全部の段階を通す ----
+quick:
+  scan.map_size_arcsec: 600.0
+  source.sigma_arcsec: 60.0
+  spectrometer.n_channels: 256
+  otf.off_interval_rows: 3             # [論文 表 2、10' 四方]
+  otf.off_integration_s: 12.0
+  removal.max_iter: 10                 # 途中で止めるので、復元率は参考にしない

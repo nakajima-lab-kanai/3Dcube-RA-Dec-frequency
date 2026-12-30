@@ -155,6 +155,23 @@ def make_noise_components(noise_cfg, spectrometer, grid, shifts_ch, dt_s, rngs, 
     return comps
 
 
+def fm_gain(cfg, grid, shifts_ch):
+    """LO 周波数で変わる利得のずれ g (n_time, n_channels)(無次元)。観測値は X + g (X + power_k) になる
+
+    if_coupling = 0 なら全チャンネル共通(1 つの時間変動)、1 なら空の周波数に固定された波になる。
+    """
+    dnu = grid.channel_width_ghz * 1e3
+    lo = np.asarray(shifts_ch)[:, None] * dnu
+    nu_if = (np.arange(grid.n_channels) - (grid.n_channels - 1) / 2.0)[None, :] * dnu
+    return cfg.amplitude_frac * np.cos(2 * np.pi * (lo + cfg.if_coupling * nu_if) / cfg.period_mhz
+                                       + np.deg2rad(cfg.phase_deg))
+
+
+def fm_gain_tod(cfg, grid, shifts_ch, tod):
+    """利得のずれで加わる成分 g (X + power_k) [K]。tod は天体 + ほかの雑音"""
+    return fm_gain(cfg, grid, shifts_ch) * (tod + cfg.power_k)
+
+
 def atmosphere_series(atm, n_time, dt_s, rng, grid, external_key=None):
     """大気の時間変動 (n_time,) [K]、または外部の空の周波数ごとの配列 (n_time, n_wide)"""
     if atm.model in ("colored", "turbulent"):

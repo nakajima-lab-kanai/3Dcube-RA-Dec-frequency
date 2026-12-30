@@ -12,12 +12,13 @@ common:
   sky_motion.start_hour_angle_h: -0.3404      # 観測時間 2444 s のまん中で南中(視野の回転が最も速い)
 
 targets:
-  orion:                                      # 南中の仰角 約 49°(Orion KL の座標)
-    sky_motion.source_ra_deg: 83.8104
-    sky_motion.source_dec_deg: -5.375
-  m51:                                        # 南中の仰角 約 79°(天頂に近く、視野が速く回る)
-    sky_motion.source_ra_deg: 202.4696
-    sky_motion.source_dec_deg: 47.1953
+  # 特定の天体ではなく、仮の赤緯に置いたガウシアン
+  dec_m05:                                    # 南中の仰角 約 49°
+    sky_motion.source_ra_deg: 90.0
+    sky_motion.source_dec_deg: -5.0
+  dec_p47:                                    # 南中の仰角 約 79°(天頂に近く、視野が速く回る)
+    sky_motion.source_ra_deg: 90.0
+    sky_motion.source_dec_deg: 47.0
 
 # 受信機の回し方。解析ではビームの位置を正しく補正する
 receivers:

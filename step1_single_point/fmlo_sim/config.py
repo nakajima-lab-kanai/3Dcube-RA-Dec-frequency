@@ -112,6 +112,9 @@ class ModulationConfig:
     # zigzag の 1 周期ごとに [-floor(step/2), +floor(step/2)] の整数オフセットを足し、
     # 変調が厳密な周期にならないようにする(既定 false = 従来と同じ)
     cycle_jitter: bool = False
+    # LO を切り替えるたびに観測できない時間 [s](論文 §4.1 は 0.1 s のうち < 8 ms)。熱雑音の積分時間が dt_s からこれだけ減る。
+    # simulator.py(run_multibeam_simulator.py)だけが使う
+    dead_time_s: float = 0.0
 
     @property
     def jitter_max_ch(self) -> int:
@@ -169,10 +172,27 @@ class InstrumentConfig:
 
 
 @dataclass
+class FmGainConfig:
+    """LO 周波数を動かすと変わる利得(Taniguchi 2020 §4.3・Fig. 8・§5.2.2)。くわしくは noise.fm_gain
+
+    g = amplitude_frac × cos(2π (Δν_LO + if_coupling × ν_IF) / period_mhz + phase)、観測値 → X + g (X + power_k)
+    既定値は Fig. 8 の補正前の大きさ(98 GHz の TZ 受信機。山と谷で約 ±12 %、T_cal で約 ±45 K)から読んだ仮の値。
+    """
+
+    enabled: bool = False
+    amplitude_frac: float = 0.1
+    power_k: float = 400.0        # 利得 1 あたりの T_cal の変化 [K](45 K / 0.115)
+    period_mhz: float = 250.0     # 論文 §5.2.2
+    phase_deg: float = 0.0
+    if_coupling: float = 0.0      # 0:LO だけで決まる(論文の仮定)/ 1:空の周波数 LO + IF で決まる
+
+
+@dataclass
 class NoiseConfig:
     thermal: ThermalConfig
     atmosphere: AtmosphereConfig
     instrument: InstrumentConfig = dataclasses.field(default_factory=InstrumentConfig)
+    fm_gain: FmGainConfig = dataclasses.field(default_factory=FmGainConfig)
 
 
 @dataclass
@@ -183,6 +203,14 @@ class RemovalConfig:
     max_iter: int = 20           # iterative_pca の最大反復回数
     tol: float = 0.005           # |A_i - A_(i-1)|_F / |A_i|_F がこれ未満で収束
     cutoff_sigma: float = 5.0    # 輝線モデルに採用する S/N の閾値(0 なら全チャンネルを採用)
+    # 時系列をこの長さ [s] ごとに区切って PCA する(論文 §4.3 は約 600 サンプル = 60 s)。null なら区切らない。
+    # simulator.py(run_multibeam_simulator.py)だけが使う
+    chunk_s: Optional[float] = None
+    # 1 点観測の反復だけに効く(スキャンは時系列の MAD で雑音を測る。mapping.scan_model_fn)。line_detection.py を参照
+    noise_estimator: str = "mad"        # mad / diff / masked
+    detect_smooth_ch: list = dataclasses.field(default_factory=lambda: [1])   # 検出に使う平滑化の幅 [ch](複数可)
+    detect_peak_fraction: float = 0.0   # 1 回目の閾値の下限(ピークに対する割合)。反復ごとに 0.7 倍にする。0 なら使わない
+    detect_positive_only: bool = False  # true なら正の信号だけを輝線とする(放射輝線だけを仮定)
     model_smooth_ch: int = 1     # スキャンの輝線モデルで、判定前に周波数方向に平滑化する幅 [ch]
 
 
@@ -224,13 +252,19 @@ class MappingConfig:
 
 @dataclass
 class OtfConfig:
-    """従来の OTF(変調なし・OFF 点を引く)の比較観測の設定。run_step2_otf_vs_fmlo.py だけが使う"""
+    """従来の OTF(変調なし・OFF 点を引く)の比較観測の設定。
+
+    run_step2_otf_vs_fmlo.py と run_multibeam_simulator.py が使う(下の 3 つは run_multibeam_simulator.py だけ)
+    """
 
     off_interval_rows: int = 1         # OFF 点を何行ごとに観測するか 要確認
     off_integration_s: float = 5.0     # 1 回の OFF 点の積分時間 [s] 要確認
     off_interpolation: str = "linear"  # linear(前後の OFF を時間で線形補間)/ nearest
     baseline_order: int = 1            # 輝線のないチャンネルで引く多項式ベースラインの次数(-1 なら引かない)
     tsys_k: Optional[float] = None     # OTF 観測だけの T_sys [K]。None なら noise.thermal.tsys_k と同じ
+    off_transition_s: float = 10.0     # 天体と OFF 点の間の移動(片道)[s](論文 表 2 の t_tran^off)
+    tile_size_arcsec: Optional[float] = None   # 地図をこの大きさ以下の区画に分ける。None なら分けない
+    max_hours_per_night: float = 8.0   # 1 晩に観測する時間の上限 [h](仮の値)
 
 
 @dataclass
@@ -359,6 +393,10 @@ class TrajectoryConfig:
     frame: str = "radec"
     # ラスターの行間隔 [arcsec]。指定すると行数は領域を覆う最小の数になり、total_time_s は使わない
     row_spacing_arcsec: Optional[float] = None
+    # 地図を n × n の区画に分け、1 区画ずつラスターする(1 = 分けない)。区画の一辺は map_size / n × tile_overlap。
+    # Az-El に平行な行は自転で開くので、区画を小さくして重ねると隙間が埋まる
+    tiles_per_side: int = 1
+    tile_overlap: float = 1.0
     total_time_s: float = 2444.0        # 観測時間の合計(折り返しを含む)[s]。パターンの比較はこれをそろえる
     turnaround_s: float = 5.0           # ラスターの折り返し時間 [s](論文 表 2 の t_tran = 5 s)
     lissajous_ratio: Optional[float] = None
@@ -547,6 +585,9 @@ def validate_observing(spectrometer: SpectrometerConfig, modulation: ModulationC
     atm = noise.atmosphere
     if atm.enabled and atm.model == "external" and not atm.external_path:
         raise ValueError("noise.atmosphere.model = external には noise.atmosphere.external_path が必要です")
+    g = noise.fm_gain
+    if not (g.period_mhz > 0 and 0 <= g.amplitude_frac < 1 and g.power_k >= 0):
+        raise ValueError("noise.fm_gain は period_mhz > 0、0 <= amplitude_frac < 1、power_k >= 0 が必要です")
     if noise.instrument.rms_k < 0:
         raise ValueError("noise.instrument.rms_k は 0 以上である必要があります")
     if n_time < 2:
@@ -579,6 +620,13 @@ def validate(cfg: Config) -> None:
         raise ValueError("removal.n_components は 0 以上である必要があります")
     if r.max_iter < 1 or not r.tol > 0 or r.cutoff_sigma < 0 or r.model_smooth_ch < 1:
         raise ValueError("removal.max_iter >= 1、tol > 0、cutoff_sigma >= 0、model_smooth_ch >= 1 が必要です")
+    from .line_detection import NOISE_ESTIMATORS
+    if r.noise_estimator not in NOISE_ESTIMATORS:
+        raise ValueError(f"removal.noise_estimator は {NOISE_ESTIMATORS} のいずれかです")
+    if not 0 <= r.detect_peak_fraction < 1:
+        raise ValueError("removal.detect_peak_fraction は 0 以上 1 未満です")
+    if not r.detect_smooth_ch or any(int(w) != w or w < 1 for w in r.detect_smooth_ch):
+        raise ValueError("removal.detect_smooth_ch は 1 以上の整数のリストです")
     if cfg.telescope.beam_convolve and not cfg.telescope.beam_fwhm_arcsec > 0:
         raise ValueError("telescope.beam_fwhm_arcsec は正の値である必要があります")
     sc = cfg.scan
@@ -598,6 +646,10 @@ def validate(cfg: Config) -> None:
         raise ValueError("otf.off_interval_rows >= 1、off_integration_s > 0、baseline_order >= -1 が必要です")
     if not (cfg.comparison.single_half_width_fwhm > 0 and cfg.comparison.basket_half_width_fwhm > 0):
         raise ValueError("comparison の積分範囲は正の値です")
+    if not (o.off_transition_s >= 0 and o.max_hours_per_night > 0 and (o.tile_size_arcsec is None or o.tile_size_arcsec > 0)):
+        raise ValueError("otf.off_transition_s >= 0、max_hours_per_night > 0、tile_size_arcsec は正の値か null です")
+    if not 0 <= cfg.modulation.dead_time_s < cfg.modulation.dt_s:
+        raise ValueError("modulation.dead_time_s は 0 以上 dt_s 未満です")
     if o.tsys_k is not None and o.tsys_k <= 0:
         raise ValueError("otf.tsys_k は正の値か null です")
     if o.off_interpolation not in OFF_INTERPOLATIONS:
@@ -654,6 +706,12 @@ def validate_multibeam(cfg: Config) -> None:
         raise ValueError("trajectory.frame = azel はラスターと sky_motion.enabled = true のときだけ使えます")
     if t.row_spacing_arcsec is not None and not (is_raster and t.row_spacing_arcsec > 0):
         raise ValueError("trajectory.row_spacing_arcsec は正の値か null で、ラスターのときだけ使えます")
+    if int(t.tiles_per_side) != t.tiles_per_side or t.tiles_per_side < 1 or not t.tile_overlap >= 1:
+        raise ValueError("trajectory.tiles_per_side は 1 以上の整数、tile_overlap は 1 以上です")
+    if t.tiles_per_side > 1 and (t.pattern not in ("raster_x", "raster_y") or t.row_spacing_arcsec is None):
+        raise ValueError("trajectory.tiles_per_side > 1 は raster_x / raster_y と row_spacing_arcsec の指定が必要です")
+    if cfg.removal.chunk_s is not None and not cfg.removal.chunk_s > 0:
+        raise ValueError("removal.chunk_s は正の値か null です")
     if not (t.total_time_s > 0 and t.turnaround_s >= 0 and t.daisy_precession > 0
             and t.spiral_n_cycles >= 1 and t.max_speed_arcsec_s > 0 and t.max_accel_arcsec_s2 > 0):
         raise ValueError("trajectory の時間・比・回数・上限は正の値です(turnaround_s は 0 以上)")

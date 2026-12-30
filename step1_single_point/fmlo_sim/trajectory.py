@@ -213,6 +213,33 @@ def spiral(radius, speed, dt, total_time, n_cycles, center=(0.0, 0.0), max_accel
     return Trajectory("spiral", t, x + center[0], y + center[1], np.zeros(n, dtype=int), n * dt, dt)
 
 
+def tile_centers(map_size, n):
+    """n × n の区画の中心 (n², 2)。望遠鏡の移動が短くなるよう、隣の区画へ往復しながら進む"""
+    s = map_size / n
+    c = (np.arange(n) - (n - 1) / 2.0) * s
+    return np.array([[x, y] for j, y in enumerate(c) for x in (c if j % 2 == 0 else c[::-1])])
+
+
+def tiled_raster(cfg, dirs, center) -> Trajectory:
+    """地図を区画に分けたラスター。区画の間にも折り返し 1 回分の時間を置く。pass_index は区画の番号"""
+    from . import sky_motion
+    tr, sc, dt = cfg.trajectory, cfg.scan, cfg.modulation.dt_s
+    size = sc.map_size_arcsec / tr.tiles_per_side * tr.tile_overlap
+    one = raster(dirs, size, sc.scan_speed_arcsec_s, dt, 1.0, tr.turnaround_s, row_spacing=tr.row_spacing_arcsec)
+    parts, t0 = [], 0.0
+    for c in tile_centers(sc.map_size_arcsec, tr.tiles_per_side) + np.asarray(center):
+        t = Trajectory(one.name, one.time_s + t0, one.ra_arcsec, one.dec_arcsec, one.pass_index, one.elapsed_s, dt)
+        if tr.frame == "azel":
+            t = sky_motion.azel_raster_to_sky(t, cfg.sky_motion, tuple(c))
+        else:
+            t = Trajectory(t.name, t.time_s, t.ra_arcsec + c[0], t.dec_arcsec + c[1], t.pass_index, t.elapsed_s, dt)
+        parts.append(t)
+        t0 += one.elapsed_s + tr.turnaround_s
+    return Trajectory(f"{parts[0].name}_tiles", *(np.concatenate([getattr(p, k) for p in parts])
+                                                  for k in ("time_s", "ra_arcsec", "dec_arcsec")),
+                      np.repeat(np.arange(len(parts)), one.n_time), t0 - tr.turnaround_s, dt)
+
+
 def make_trajectory(cfg) -> Trajectory:
     """cfg.trajectory と cfg.scan(大きさ・速さ・中心)から配列中心の軌跡を作る"""
     tr, sc, dt = cfg.trajectory, cfg.scan, cfg.modulation.dt_s
@@ -221,6 +248,8 @@ def make_trajectory(cfg) -> Trajectory:
     p = tr.pattern
     if p in ("raster_x", "raster_y", "basket_weave"):
         dirs = {"raster_x": ["x"], "raster_y": ["y"], "basket_weave": ["x", "y"]}[p]
+        if tr.tiles_per_side > 1:
+            return tiled_raster(cfg, dirs, center)
         if tr.frame == "azel":
             from . import sky_motion          # 循環 import を避けるため、ここで読む
             azel = raster(dirs, L, v, dt, T, tr.turnaround_s, row_spacing=tr.row_spacing_arcsec)

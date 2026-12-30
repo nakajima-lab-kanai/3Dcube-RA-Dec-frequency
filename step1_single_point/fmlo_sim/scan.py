@@ -138,4 +138,6 @@ def observe_pass(sky: observation.SkyCube, cfg: Config, scan_pass: ScanPass, pas
 
     comps = noise.make_noise_components(cfg.noise, cfg.spectrometer, grid, shifts, cfg.modulation.dt_s,
                                         rngs, external_key=f"atmosphere_{scan_pass.name}")
+    if cfg.noise.fm_gain.enabled:
+        comps.add("fm_gain", noise.fm_gain_tod(cfg.noise.fm_gain, grid, shifts, signal_tod + comps.total()))
     return ScanObservation(scan_pass, grid, shifts, signal_tod, comps, signal_tod + comps.total())

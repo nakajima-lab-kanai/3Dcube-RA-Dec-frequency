@@ -77,6 +77,8 @@ def observe_pass(sky: observation.SkyCube, cfg: Config, traj: traj_mod.Trajector
     beam_ra, beam_dec は本当の位置(天体の信号を取る)。assumed_ra, assumed_dec は解析で使う位置で、
     観測には使わず reduce_pass に渡すだけ(省略すると本当の位置と同じ)。
     """
+    if cfg.modulation.dead_time_s:
+        raise ValueError("modulation.dead_time_s は run_multibeam_simulator.py(simulator.py)でだけ使えます")
     observation.validate_sky_cube(sky)
     grid = observation.match_frequency_grid(sky.freq_ghz, cfg.spectrometer)
     sel = traj.pass_index == pass_index
@@ -122,6 +124,8 @@ def observe_pass(sky: observation.SkyCube, cfg: Config, traj: traj_mod.Trajector
             inst = noise.colored_noise_timeseries(n_el, dt, nz.instrument.alpha, nz.instrument.rms_k,
                                                   rngs["instrument"])[local]
             tot += np.repeat(inst[:, None], n_ch, axis=1)
+        if nz.fm_gain.enabled:
+            tot += noise.fm_gain_tod(nz.fm_gain, grid, shifts, sig + tot)
         signals.append(sig)
         observed.append(sig + tot)
     return PassObservation(pass_index, name, grid, shifts, traj.time_s[sel], ra, dec, signals, observed,
@@ -157,6 +161,8 @@ def reduce_pass(obs: PassObservation, cfg: Config, map_grid: mapping.MapGrid,
     メモリを空ける(反復 PCA の間、天体信号の時系列を持たない)。
     """
     m, r = cfg.mapping, cfg.removal
+    if r.chunk_s is not None:
+        raise ValueError("removal.chunk_s は run_multibeam_simulator.py(simulator.py)でだけ使えます")
     g = obs.grid
     nb, n_ch = obs.n_beams, g.n_channels
 

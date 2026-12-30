@@ -32,5 +32,6 @@ common:
 
 # 観測日は仮。観測時間のまん中で南中するように、開始時刻は作図のときに計算して図に書く
 targets:
-  orion_kl: {date_jst: "2027-01-15", ra_deg: 83.8104, dec_deg: -5.375, label: "Orion KL"}
-  m51: {date_jst: "2027-01-15", ra_deg: 202.4696, dec_deg: 47.1953, label: "M51"}
+  # 特定の天体ではなく、仮の座標に置いたガウシアン。赤緯で空の回る速さが変わる(+20° は天頂に近く、南中のころ速い)
+  dec_p20: {date_jst: "2027-01-15", ra_deg: 90.0, dec_deg: 20.0, label: "Gaussian source, assumed Dec +20 deg"}
+  dec_m05: {date_jst: "2027-01-15", ra_deg: 90.0, dec_deg: -5.0, label: "Gaussian source, assumed Dec -5 deg"}

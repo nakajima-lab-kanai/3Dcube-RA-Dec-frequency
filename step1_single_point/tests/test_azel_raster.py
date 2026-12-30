@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tools"))
 GRASP = [[-15.69, 4.50], [4.36, 16.15], [-4.06, -15.59], [15.88, -3.95]]
-SKY = {"sky_motion.source_ra_deg": 83.8104, "sky_motion.source_dec_deg": -5.375, "sky_motion.start_hour_angle_h": -1.0}
+SKY = {"sky_motion.source_ra_deg": 90.0, "sky_motion.source_dec_deg": -5.0, "sky_motion.start_hour_angle_h": -1.0}
 
 
 def cfg_of(**over):
@@ -71,7 +71,7 @@ def test_direction_of_azimuth_at_transit():
     np.testing.assert_allclose([out.ra_arcsec[0], out.dec_arcsec[0]], [-10.0, 3.0], atol=1e-6)   # 南を向くと Az+ は西
 
 
-@pytest.mark.parametrize("dec, tol", [(-5.375, 0.3), (47.1953, 1.0)])
+@pytest.mark.parametrize("dec, tol", [(-5.0, 0.3), (47.0, 1.0)])
 def test_positions_agree_with_exact_spherical_geometry(dec, tol):
     import run_step2c_azel_raster as R
     cfg = cfg_of(**{"sky_motion.source_dec_deg": dec, "trajectory.row_spacing_arcsec": 43.0})
